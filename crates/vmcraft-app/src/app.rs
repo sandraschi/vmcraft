@@ -4,386 +4,26 @@ use eframe::egui::{self, RichText};
 use std::sync::{mpsc, Arc};
 use vmcraft_core::{dispatch, Command};
 
-const ACCENT_CYAN: egui::Color32 = egui::Color32::from_rgb(56, 189, 248);
-const ACCENT_AMBER: egui::Color32 = egui::Color32::from_rgb(251, 146, 60);
-const ACCENT_EMERALD: egui::Color32 = egui::Color32::from_rgb(52, 211, 153);
-
-#[derive(Clone, Copy)]
-struct Palette {
-    card_bg: egui::Color32,
-    card_border: egui::Color32,
-    text_primary: egui::Color32,
-    text_muted: egui::Color32,
-    accent: egui::Color32,
-    ok_bg: egui::Color32,
-    ok_fg: egui::Color32,
-    warn_bg: egui::Color32,
-    warn_fg: egui::Color32,
-    muted_pill_bg: egui::Color32,
-    muted_pill_fg: egui::Color32,
-    info_bg: egui::Color32,
-    info_fg: egui::Color32,
-    tab_active_bg: egui::Color32,
-}
-
-impl Palette {
-    fn for_mode(dark: bool) -> Self {
-        if dark {
-            Self {
-                card_bg: egui::Color32::from_rgb(17, 24, 39),
-                card_border: egui::Color32::from_rgb(30, 41, 59),
-                text_primary: egui::Color32::from_rgb(241, 245, 249),
-                text_muted: egui::Color32::from_rgb(148, 163, 184),
-                accent: ACCENT_CYAN,
-                ok_bg: egui::Color32::from_rgb(6, 78, 59),
-                ok_fg: ACCENT_EMERALD,
-                warn_bg: egui::Color32::from_rgb(67, 20, 7),
-                warn_fg: ACCENT_AMBER,
-                muted_pill_bg: egui::Color32::from_rgb(30, 41, 59),
-                muted_pill_fg: egui::Color32::from_rgb(148, 163, 184),
-                info_bg: egui::Color32::from_rgb(8, 51, 68),
-                info_fg: ACCENT_CYAN,
-                tab_active_bg: egui::Color32::from_rgb(12, 74, 110),
-            }
-        } else {
-            Self {
-                card_bg: egui::Color32::WHITE,
-                card_border: egui::Color32::from_rgb(203, 213, 225),
-                text_primary: egui::Color32::from_rgb(15, 23, 42),
-                text_muted: egui::Color32::from_rgb(71, 85, 105),
-                accent: egui::Color32::from_rgb(3, 105, 161),
-                ok_bg: egui::Color32::from_rgb(209, 250, 229),
-                ok_fg: egui::Color32::from_rgb(4, 120, 87),
-                warn_bg: egui::Color32::from_rgb(254, 243, 199),
-                warn_fg: egui::Color32::from_rgb(180, 83, 9),
-                muted_pill_bg: egui::Color32::from_rgb(226, 232, 240),
-                muted_pill_fg: egui::Color32::from_rgb(51, 65, 85),
-                info_bg: egui::Color32::from_rgb(224, 242, 254),
-                info_fg: egui::Color32::from_rgb(3, 105, 161),
-                tab_active_bg: egui::Color32::from_rgb(224, 242, 254),
-            }
-        }
-    }
-}
-
-fn card_frame(pal: Palette) -> egui::Frame {
-    egui::Frame::NONE
-        .fill(pal.card_bg)
-        .stroke(egui::Stroke::new(1.0, pal.card_border))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(egui::Margin::same(12))
-}
-
-fn render_kpi_card(
-    ui: &mut egui::Ui,
-    pal: Palette,
-    label: &str,
-    value: &str,
-    value_color: egui::Color32,
-    sub: &str,
-) {
-    card_frame(pal).show(ui, |ui| {
-        ui.set_min_width(150.0);
-        ui.label(RichText::new(label).small().color(pal.text_muted));
-        ui.add_space(2.0);
-        ui.label(RichText::new(value).size(20.0).strong().color(value_color));
-        ui.add_space(2.0);
-        ui.label(RichText::new(sub).small().color(pal.text_muted));
-    });
-}
-
-fn render_state_pill(ui: &mut egui::Ui, pal: Palette, state: &str) {
-    if state.eq_ignore_ascii_case("running") {
-        render_badge(ui, "RUNNING", pal.ok_bg, pal.ok_fg);
-    } else {
-        render_badge(ui, "STOPPED", pal.muted_pill_bg, pal.muted_pill_fg);
-    }
-}
-
-fn render_provider_pill(ui: &mut egui::Ui, pal: Palette, provider: &str) {
-    if provider == "hyperv" {
-        render_badge(ui, "Hyper-V", pal.info_bg, pal.info_fg);
-    } else {
-        render_badge(ui, "VirtualBox", pal.warn_bg, pal.warn_fg);
-    }
-}
-
-/// Deep Slate-950 workstation dark visuals.
-fn harsh_visuals() -> egui::Visuals {
-    let mut visuals = egui::Visuals::dark();
-    visuals.override_text_color = Some(egui::Color32::from_rgb(241, 245, 249));
-    visuals.window_fill = egui::Color32::from_rgb(11, 17, 32);
-    visuals.panel_fill = egui::Color32::from_rgb(11, 17, 32);
-    visuals.extreme_bg_color = egui::Color32::from_rgb(2, 6, 23);
-    visuals.code_bg_color = egui::Color32::from_rgb(17, 24, 39);
-    visuals.faint_bg_color = egui::Color32::from_rgb(23, 33, 52);
-    visuals.warn_fg_color = egui::Color32::from_rgb(251, 191, 36);
-    visuals.error_fg_color = egui::Color32::from_rgb(248, 113, 113);
-
-    visuals.widgets.noninteractive.fg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(203, 213, 225));
-    visuals.widgets.inactive.fg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(226, 232, 240));
-    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.5, egui::Color32::WHITE);
-    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5, egui::Color32::WHITE);
-
-    visuals.selection.bg_fill = egui::Color32::from_rgb(14, 116, 144);
-    visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
-    visuals.hyperlink_color = egui::Color32::from_rgb(56, 189, 248);
-
-    visuals.window_corner_radius = egui::CornerRadius::same(8);
-    visuals.menu_corner_radius = egui::CornerRadius::same(6);
-    visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(4);
-    visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(6);
-    visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(6);
-    visuals.widgets.active.corner_radius = egui::CornerRadius::same(6);
-    visuals.widgets.open.corner_radius = egui::CornerRadius::same(6);
-
-    visuals.widgets.noninteractive.bg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(51, 65, 85));
-    visuals.widgets.inactive.bg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(71, 85, 105));
-    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.5, ACCENT_CYAN);
-    visuals
-}
-
-/// Crisp light visuals (soft cool-slate canvas with pure white elevated cards).
-fn crisp_light_visuals() -> egui::Visuals {
-    let mut visuals = egui::Visuals::light();
-    let ink = egui::Color32::from_rgb(15, 23, 42);
-    visuals.override_text_color = Some(ink);
-    visuals.weak_text_color = Some(egui::Color32::from_rgb(71, 85, 105));
-    visuals.window_fill = egui::Color32::from_rgb(248, 250, 252);
-    visuals.panel_fill = egui::Color32::from_rgb(248, 250, 252);
-    visuals.extreme_bg_color = egui::Color32::WHITE;
-    visuals.faint_bg_color = egui::Color32::from_rgb(241, 245, 249);
-    visuals.code_bg_color = egui::Color32::from_rgb(241, 245, 249);
-    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, ink);
-    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, ink);
-    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.5, ink);
-    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5, ink);
-    visuals.widgets.noninteractive.bg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(203, 213, 225));
-    visuals.widgets.inactive.bg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(148, 163, 184));
-    visuals.widgets.hovered.bg_stroke =
-        egui::Stroke::new(1.5, egui::Color32::from_rgb(3, 105, 161));
-    visuals.window_corner_radius = egui::CornerRadius::same(8);
-    visuals.menu_corner_radius = egui::CornerRadius::same(6);
-    visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(6);
-    visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(6);
-    visuals.widgets.active.corner_radius = egui::CornerRadius::same(6);
-    visuals
-}
-
-/// Apply typography and visuals to context.
-fn apply_theme(ctx: &egui::Context, dark_mode: bool) {
-    ctx.set_visuals(if dark_mode {
-        harsh_visuals()
-    } else {
-        crisp_light_visuals()
-    });
-    ctx.style_mut_of(
-        if dark_mode {
-            egui::Theme::Dark
-        } else {
-            egui::Theme::Light
-        },
-        |style| {
-            use egui::TextStyle::*;
-            for (text_style, size) in [
-                (Body, 14.5),
-                (Button, 14.0),
-                (Heading, 20.0),
-                (Monospace, 13.0),
-                (Small, 11.5),
-            ] {
-                if let Some(font) = style.text_styles.get_mut(&text_style) {
-                    font.size = size;
-                }
-            }
-            style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-            style.spacing.button_padding = egui::vec2(8.0, 4.0);
-        },
-    );
-}
-
-/// Theme toggle button: renders vector sun / moon.
-fn theme_toggle_button(ui: &mut egui::Ui, dark_mode: &mut bool) {
-    let size = egui::vec2(28.0, 24.0);
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        let visuals = ui.style().interact(&resp);
-        ui.painter().rect(
-            rect,
-            egui::CornerRadius::same(6),
-            visuals.bg_fill,
-            visuals.bg_stroke,
-            egui::StrokeKind::Inside,
-        );
-        let center = rect.center();
-        let painter = ui.painter();
-        if *dark_mode {
-            let sun_color = egui::Color32::from_rgb(251, 191, 36);
-            painter.circle_filled(center, 4.0, sun_color);
-            for i in 0..8 {
-                let angle = (i as f32) * std::f32::consts::TAU / 8.0;
-                let dir = egui::vec2(angle.cos(), angle.sin());
-                painter.line_segment(
-                    [center + dir * 5.5, center + dir * 8.0],
-                    egui::Stroke::new(1.5, sun_color),
-                );
-            }
-        } else {
-            let moon_color = egui::Color32::from_rgb(51, 65, 85);
-            painter.circle_filled(center, 5.5, moon_color);
-            painter.circle_filled(center + egui::vec2(2.5, -1.8), 4.8, visuals.bg_fill);
-        }
-    }
-    if resp.on_hover_text("Toggle theme").clicked() {
-        *dark_mode = !*dark_mode;
-        apply_theme(ui.ctx(), *dark_mode);
-    }
-}
-
-/// Ctrl+MouseWheel global UI zoom handler.
-fn handle_zoom(ctx: &egui::Context) {
-    let zoom = ctx.input(|input| input.zoom_delta());
-    if (zoom - 1.0).abs() > f32::EPSILON {
-        ctx.set_zoom_factor((ctx.zoom_factor() * zoom).clamp(0.6, 2.5));
-    }
-}
-
-/// Render a glowing badge pill.
-fn render_badge(ui: &mut egui::Ui, label: &str, bg: egui::Color32, fg: egui::Color32) {
-    let padding = egui::vec2(8.0, 2.0);
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_string(), egui::FontId::proportional(11.5), fg);
-    let size = galley.size() + padding * 2.0;
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    if ui.is_rect_visible(rect) {
-        ui.painter().rect(
-            rect,
-            egui::CornerRadius::same(10),
-            bg,
-            egui::Stroke::new(1.0, fg),
-            egui::StrokeKind::Inside,
-        );
-        let text_pos = rect.left_top() + padding;
-        ui.painter().galley(text_pos, galley, fg);
-    }
-}
-
-/// SOTA switch_on_hover implementation for egui top menu bars.
-fn switch_on_hover(ctx: &egui::Context, titles: &[egui::Response]) {
-    let is_open =
-        |t: &egui::Response| egui::Popup::is_id_open(ctx, egui::Popup::default_response_id(t));
-    if !titles.iter().any(is_open) {
-        return;
-    }
-    if let Some(title) = titles
-        .iter()
-        .find(|t| t.hovered() && !t.clicked() && !is_open(t))
-    {
-        egui::Popup::open_id(ctx, egui::Popup::default_response_id(title));
-    }
-}
-
-/// Parse `VM Info` JSON response into human-readable `(label, value)` pairs.
-fn parse_vm_info_fields(val: &serde_json::Value) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    if let Some(reason) = val.get("reason").and_then(|v| v.as_str()) {
-        out.push(("Error".to_string(), reason.to_string()));
-        return out;
-    }
-    let Some(raw) = val.get("info").and_then(|v| v.as_str()) else {
-        if let Some(vm) = val.get("vm").and_then(|v| v.as_str()) {
-            out.push(("VM".to_string(), vm.to_string()));
-        }
-        return out;
-    };
-
-    let mut kv: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if let Some((k, v)) = trimmed.split_once('=') {
-            let key = k.trim().trim_matches('"').to_string();
-            let val_str = v.trim().trim_matches('"').to_string();
-            kv.insert(key, val_str);
-        }
-    }
-
-    let mappings: &[(&str, &str, &str)] = &[
-        ("name", "Name", ""),
-        ("ostype", "OS Type", ""),
-        ("VMState", "State", ""),
-        ("cpus", "CPUs", ""),
-        ("memory", "Memory", " MB"),
-        ("vram", "VRAM", " MB"),
-        ("graphicscontroller", "Graphics", ""),
-        ("nic1", "Network (NIC 1)", ""),
-        ("vrde", "VRDE Remote", ""),
-        ("vrdeports", "VRDE Port", ""),
-        ("CurrentSnapshotName", "Current Snapshot", ""),
-        ("UUID", "UUID", ""),
-        ("CfgFile", "Config File", ""),
-    ];
-
-    for (key, label, suffix) in mappings {
-        if let Some(v) = kv.get(*key) {
-            if !v.is_empty() && v != "none" {
-                out.push(((*label).to_string(), format!("{v}{suffix}")));
-            }
-        }
-    }
-    out
-}
-
-/// Filter registered ArtCraft command bus entries for the Command Palette.
-fn filter_palette_commands(query: &str) -> Vec<(String, String, String)> {
-    let q = query.trim().to_lowercase();
-    let catalog = vmcraft_core::commands_catalog();
-    let Some(arr) = catalog.as_array() else {
-        return Vec::new();
-    };
-    arr.iter()
-        .filter_map(|item| {
-            let id = item.get("id").and_then(|v| v.as_str())?.to_string();
-            let label = item
-                .get("label")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let desc = item
-                .get("description")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            if q.is_empty()
-                || id.to_lowercase().contains(&q)
-                || label.to_lowercase().contains(&q)
-                || desc.to_lowercase().contains(&q)
-            {
-                Some((id, label, desc))
-            } else {
-                None
-            }
-        })
-        .collect()
-}
-
 use crate::help_ui::HelpTab;
+use crate::parsers::{
+    format_action_summary, format_sandbox_output, parse_disk_blocks, parse_network_blocks,
+    parse_vm_info_fields, DiskItem, FirecrackerInstance, NetworkItem, SnapshotItem, VmItem,
+};
+use crate::theme::{
+    apply_theme, card_frame, handle_zoom, render_badge, render_kpi_card, render_provider_pill,
+    render_state_pill, switch_on_hover, theme_toggle_button, Palette, ACCENT_AMBER, ACCENT_CYAN,
+    ACCENT_EMERALD,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum StatusBarPos {
+pub(crate) enum StatusBarPos {
     Bottom,
     Top,
     Off,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Page {
+pub(crate) enum Page {
     Dashboard,
     Vms,
     Snapshots,
@@ -399,7 +39,7 @@ enum Page {
 }
 
 impl Page {
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Page::Dashboard => "Dashboard",
             Page::Vms => "VMs",
@@ -418,139 +58,11 @@ impl Page {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum VmFilterMode {
+pub(crate) enum VmFilterMode {
     All,
     Running,
     VirtualBox,
     HyperV,
-}
-
-#[derive(Clone, Debug)]
-pub struct VmItem {
-    pub name: String,
-    pub uuid: String,
-    pub provider: String,
-    pub state: String,
-}
-
-#[derive(Clone, Debug)]
-pub struct SnapshotItem {
-    pub name: String,
-    pub uuid: String,
-    pub description: String,
-}
-
-#[derive(Clone, Debug)]
-pub struct NetworkItem {
-    pub name: String,
-    pub ip: String,
-    pub mask: String,
-    pub status: String,
-}
-
-#[derive(Clone, Debug)]
-pub struct DiskItem {
-    pub uuid: String,
-    pub state: String,
-    pub format: String,
-    pub capacity: String,
-    pub location: String,
-}
-
-fn parse_kv_blocks(raw: &str) -> Vec<std::collections::HashMap<String, String>> {
-    let mut blocks = Vec::new();
-    let mut cur = std::collections::HashMap::new();
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            if !cur.is_empty() {
-                blocks.push(cur);
-                cur = std::collections::HashMap::new();
-            }
-            continue;
-        }
-        if let Some((k, v)) = trimmed.split_once(':') {
-            cur.insert(k.trim().to_string(), v.trim().to_string());
-        }
-    }
-    if !cur.is_empty() {
-        blocks.push(cur);
-    }
-    blocks
-}
-
-fn parse_network_blocks(raw: &str) -> Vec<NetworkItem> {
-    parse_kv_blocks(raw)
-        .into_iter()
-        .filter_map(|m| {
-            let name = m.get("Name")?.clone();
-            Some(NetworkItem {
-                name,
-                ip: m.get("IPAddress").cloned().unwrap_or_default(),
-                mask: m.get("NetworkMask").cloned().unwrap_or_default(),
-                status: m.get("Status").cloned().unwrap_or_default(),
-            })
-        })
-        .collect()
-}
-
-fn parse_disk_blocks(raw: &str) -> Vec<DiskItem> {
-    parse_kv_blocks(raw)
-        .into_iter()
-        .filter_map(|m| {
-            let uuid = m.get("UUID")?.clone();
-            Some(DiskItem {
-                uuid,
-                state: m.get("State").cloned().unwrap_or_default(),
-                format: m.get("Storage format").cloned().unwrap_or_default(),
-                capacity: m.get("Capacity").cloned().unwrap_or_default(),
-                location: m.get("Location").cloned().unwrap_or_default(),
-            })
-        })
-        .collect()
-}
-
-fn format_sandbox_output(val: &serde_json::Value) -> String {
-    let status = val
-        .get("status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("unknown");
-    if let Some(reason) = val.get("reason").and_then(|v| v.as_str()) {
-        return format!("Status: {status}\nError: {reason}");
-    }
-    let exit = val.get("exit").and_then(|v| v.as_i64()).unwrap_or(-1);
-    let stdout = val.get("stdout").and_then(|v| v.as_str()).unwrap_or("");
-    let stderr = val.get("stderr").and_then(|v| v.as_str()).unwrap_or("");
-    let mut out = format!("Status: {status} (exit {exit})");
-    if !stdout.trim().is_empty() {
-        out.push_str("\n\n--- stdout ---\n");
-        out.push_str(stdout.trim_end());
-    }
-    if !stderr.trim().is_empty() {
-        out.push_str("\n\n--- stderr ---\n");
-        out.push_str(stderr.trim_end());
-    }
-    out
-}
-
-fn format_action_summary(title: &str, val: &serde_json::Value) -> String {
-    let status = val
-        .get("status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("unknown");
-    if let Some(reason) = val.get("reason").and_then(|v| v.as_str()) {
-        return format!("{title}: {status} - {reason}");
-    }
-    if let Some(path) = val.get("path").and_then(|v| v.as_str()) {
-        return format!("{title}: {status} ({path})");
-    }
-    format!("{title}: {status}")
-}
-
-#[derive(Clone, Debug)]
-pub struct FirecrackerInstance {
-    pub pid: String,
-    pub binary: String,
 }
 
 pub enum AppMessage {
@@ -569,61 +81,61 @@ pub struct VmApp {
     tx: mpsc::Sender<AppMessage>,
     rx: mpsc::Receiver<AppMessage>,
     pending_tasks: usize,
-    page: Page,
+    pub(crate) page: Page,
     status: String,
     host_info: Option<String>,
     vms: Vec<VmItem>,
-    snapshots: Vec<SnapshotItem>,
-    shot_image: Option<egui::ColorImage>,
-    shot_texture: Option<egui::TextureHandle>,
-    bus_cmd: String,
-    bus_params: String,
-    vm_output: String,
-    vm_name: String,
-    ostype: String,
+    pub(crate) snapshots: Vec<SnapshotItem>,
+    pub(crate) shot_image: Option<egui::ColorImage>,
+    pub(crate) shot_texture: Option<egui::TextureHandle>,
+    pub(crate) bus_cmd: String,
+    pub(crate) bus_params: String,
+    pub(crate) vm_output: String,
+    pub(crate) vm_name: String,
+    pub(crate) ostype: String,
     memory_mb: String,
-    snap_name: String,
-    net_ip: String,
-    netmask: String,
-    net_name: String,
-    disk_path: String,
-    disk_gb: String,
-    shot_out: String,
-    sandbox_code: String,
-    sandbox_output: String,
+    pub(crate) snap_name: String,
+    pub(crate) net_ip: String,
+    pub(crate) netmask: String,
+    pub(crate) net_name: String,
+    pub(crate) disk_path: String,
+    pub(crate) disk_gb: String,
+    pub(crate) shot_out: String,
+    pub(crate) sandbox_code: String,
+    pub(crate) sandbox_output: String,
     mutate_confirm: bool,
     dark_mode: bool,
     airgap_active: bool,
-    disasm_code: String,
-    detonate_keygen: String,
-    detonate_target: String,
-    detonate_disasm_exe: String,
-    detonate_user: String,
-    detonate_pass: String,
-    detonate_guest_out: String,
-    detonate_host_out: String,
-    detonate_airgap: bool,
-    swarm_instances: Vec<FirecrackerInstance>,
-    swarm_selected_idx: Option<usize>,
-    swarm_spawn_id: String,
-    swarm_kernel: String,
-    swarm_rootfs: String,
-    swarm_kvm_available: Option<bool>,
-    swarm_fc_installed: Option<bool>,
-    swarm_probe_reason: Option<String>,
+    pub(crate) disasm_code: String,
+    pub(crate) detonate_keygen: String,
+    pub(crate) detonate_target: String,
+    pub(crate) detonate_disasm_exe: String,
+    pub(crate) detonate_user: String,
+    pub(crate) detonate_pass: String,
+    pub(crate) detonate_guest_out: String,
+    pub(crate) detonate_host_out: String,
+    pub(crate) detonate_airgap: bool,
+    pub(crate) swarm_instances: Vec<FirecrackerInstance>,
+    pub(crate) swarm_selected_idx: Option<usize>,
+    pub(crate) swarm_spawn_id: String,
+    pub(crate) swarm_kernel: String,
+    pub(crate) swarm_rootfs: String,
+    pub(crate) swarm_kvm_available: Option<bool>,
+    pub(crate) swarm_fc_installed: Option<bool>,
+    pub(crate) swarm_probe_reason: Option<String>,
     help_tab: HelpTab,
-    show_palette: bool,
-    palette_query: String,
-    show_shortcuts: bool,
-    show_about: bool,
-    show_licenses: bool,
+    pub(crate) show_palette: bool,
+    pub(crate) palette_query: String,
+    pub(crate) show_shortcuts: bool,
+    pub(crate) show_about: bool,
+    pub(crate) show_licenses: bool,
     show_tab_bar: bool,
     status_bar_pos: StatusBarPos,
     vm_info_fields: Vec<(String, String)>,
-    networks: Vec<NetworkItem>,
-    disks: Vec<DiskItem>,
-    sandbox_lang: String,
-    last_action_summary: String,
+    pub(crate) networks: Vec<NetworkItem>,
+    pub(crate) disks: Vec<DiskItem>,
+    pub(crate) sandbox_lang: String,
+    pub(crate) last_action_summary: String,
     vm_filter: String,
     vm_filter_mode: VmFilterMode,
     activity_log: Vec<(String, bool)>,
@@ -765,7 +277,7 @@ impl VmApp {
         });
     }
 
-    fn spawn_command(&mut self, title: impl Into<String>, cmd: Command) {
+    pub(crate) fn spawn_command(&mut self, title: impl Into<String>, cmd: Command) {
         let t = title.into();
         self.spawn_task(move |tx| async move {
             let res = dispatch(cmd).await;
@@ -1048,7 +560,7 @@ impl VmApp {
         }
     }
 
-    fn confirm(&self) -> bool {
+    pub(crate) fn confirm(&self) -> bool {
         self.mutate_confirm
     }
 
@@ -1104,7 +616,7 @@ impl VmApp {
             ui.heading(RichText::new("vmcraft").strong().color(ACCENT_CYAN));
             render_badge(
                 ui,
-                "v0.1.0 (T1)",
+                &format!("v{} (T2)", env!("CARGO_PKG_VERSION")),
                 egui::Color32::from_rgb(14, 116, 144),
                 egui::Color32::WHITE,
             );
@@ -1960,267 +1472,9 @@ impl eframe::App for VmApp {
                         });
                     });
             }
-            Page::Snapshots => {
-                ui.heading("Snapshot Management");
-                ui.horizontal(|ui| {
-                    ui.label("Target VM:");
-                    ui.text_edit_singleline(&mut self.vm_name);
-                    ui.label("Snapshot Name:");
-                    ui.text_edit_singleline(&mut self.snap_name);
-                });
-                ui.horizontal(|ui| {
-                    if ui.button("List Snapshots").clicked() {
-                        let name = self.vm_name.clone();
-                        self.spawn_command("Snapshot List", Command::SnapshotList { vm: name });
-                    }
-                    if ui.button("Take Snapshot").clicked() {
-                        self.spawn_command(
-                            "Snapshot Create",
-                            Command::SnapshotCreate {
-                                vm: self.vm_name.clone(),
-                                snap: self.snap_name.clone(),
-                                confirm: self.confirm(),
-                            },
-                        );
-                    }
-                    if ui.button("Restore Snapshot").clicked() {
-                        self.spawn_command(
-                            "Snapshot Restore",
-                            Command::SnapshotRestore {
-                                vm: self.vm_name.clone(),
-                                snap: self.snap_name.clone(),
-                                confirm: self.confirm(),
-                            },
-                        );
-                    }
-                    if ui.button("Delete Snapshot").clicked() {
-                        self.spawn_command(
-                            "Snapshot Delete",
-                            Command::SnapshotDelete {
-                                vm: self.vm_name.clone(),
-                                snap: self.snap_name.clone(),
-                                confirm: self.confirm(),
-                            },
-                        );
-                    }
-                });
-
-                if !self.snapshots.is_empty() {
-                    ui.separator();
-                    ui.label(RichText::new(format!("Snapshots for '{}':", self.vm_name)).strong());
-                    let mut snap_cmd: Option<(&'static str, Command)> = None;
-                    egui::ScrollArea::vertical()
-                        .max_height(160.0)
-                        .show(ui, |ui| {
-                            egui::Grid::new("snapshots_grid")
-                                .striped(true)
-                                .spacing([16.0, 6.0])
-                                .show(ui, |ui| {
-                                    ui.label(RichText::new("Name").strong());
-                                    ui.label(RichText::new("UUID").strong());
-                                    ui.label(RichText::new("Description").strong());
-                                    ui.label(RichText::new("Actions").strong());
-                                    ui.end_row();
-
-                                    for s in &self.snapshots {
-                                        ui.label(
-                                            RichText::new(&s.name).strong().color(pal.text_primary),
-                                        );
-                                        ui.label(RichText::new(&s.uuid).weak());
-                                        ui.label(RichText::new(&s.description).weak());
-                                        ui.horizontal(|ui| {
-                                            if ui.button("Restore").clicked() {
-                                                snap_cmd = Some((
-                                                    "Snapshot Restore",
-                                                    Command::SnapshotRestore {
-                                                        vm: self.vm_name.clone(),
-                                                        snap: s.name.clone(),
-                                                        confirm: self.confirm(),
-                                                    },
-                                                ));
-                                            }
-                                            if ui.button("Delete").clicked() {
-                                                snap_cmd = Some((
-                                                    "Snapshot Delete",
-                                                    Command::SnapshotDelete {
-                                                        vm: self.vm_name.clone(),
-                                                        snap: s.name.clone(),
-                                                        confirm: self.confirm(),
-                                                    },
-                                                ));
-                                            }
-                                        });
-                                        ui.end_row();
-                                    }
-                                });
-                        });
-                    if let Some((title, cmd)) = snap_cmd {
-                        self.spawn_command(title, cmd);
-                    }
-                }
-
-                ui.separator();
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.vm_output)
-                            .desired_rows(12)
-                            .desired_width(f32::INFINITY)
-                            .font(egui::TextStyle::Monospace),
-                    );
-                });
-            }
-            Page::Network => {
-                ui.heading("Host-Only Network Management");
-                ui.horizontal(|ui| {
-                    ui.label("IP:");
-                    ui.text_edit_singleline(&mut self.net_ip);
-                    ui.label("Mask:");
-                    ui.text_edit_singleline(&mut self.netmask);
-                    ui.label("Interface:");
-                    ui.text_edit_singleline(&mut self.net_name);
-                });
-                ui.horizontal(|ui| {
-                    if ui.button("List Networks").clicked() {
-                        self.spawn_command("Network List", Command::NetworkList);
-                    }
-                    if ui.button("Create Host-Only Interface").clicked() {
-                        self.spawn_command(
-                            "Network Create",
-                            Command::NetworkCreate {
-                                ip: self.net_ip.clone(),
-                                netmask: self.netmask.clone(),
-                                confirm: self.confirm(),
-                            },
-                        );
-                    }
-                    if ui.button("Remove Interface").clicked() {
-                        self.spawn_command(
-                            "Network Remove",
-                            Command::NetworkRemove {
-                                net: self.net_name.clone(),
-                                confirm: self.confirm(),
-                            },
-                        );
-                    }
-                });
-                ui.separator();
-                if !self.last_action_summary.is_empty() {
-                    ui.label(RichText::new(&self.last_action_summary).strong());
-                }
-                if self.networks.is_empty() {
-                    ui.label("No host-only networks reported. Click 'List Networks' to query VirtualBox.");
-                } else {
-                    let mut picked_net: Option<String> = None;
-                    egui::Grid::new("network_list_grid")
-                        .striped(true)
-                        .spacing([12.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.label(RichText::new("Name").strong());
-                            ui.label(RichText::new("IP").strong());
-                            ui.label(RichText::new("Mask").strong());
-                            ui.label(RichText::new("Status").strong());
-                            ui.label(RichText::new("Action").strong());
-                            ui.end_row();
-                            for n in &self.networks {
-                                ui.label(&n.name);
-                                ui.label(&n.ip);
-                                ui.label(&n.mask);
-                                ui.label(&n.status);
-                                if ui.button("Select").clicked() {
-                                    picked_net = Some(n.name.clone());
-                                }
-                                ui.end_row();
-                            }
-                        });
-                    if let Some(name) = picked_net {
-                        self.net_name = name;
-                    }
-                }
-                ui.separator();
-                egui::CollapsingHeader::new("Raw Command Output (JSON)")
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            ui.add(
-                                egui::TextEdit::multiline(&mut self.vm_output)
-                                    .desired_rows(8)
-                                    .desired_width(f32::INFINITY)
-                                    .font(egui::TextStyle::Monospace),
-                            );
-                        });
-                    });
-            }
-            Page::Disks => {
-                ui.heading("Disk Management");
-                ui.horizontal(|ui| {
-                    ui.label("VDI Path:");
-                    ui.text_edit_singleline(&mut self.disk_path);
-                    ui.label("Size (GB):");
-                    ui.text_edit_singleline(&mut self.disk_gb);
-                });
-                ui.horizontal(|ui| {
-                    if ui.button("List Hard Disks").clicked() {
-                        self.spawn_command("Disk List", Command::DiskList);
-                    }
-                    if ui.button("Create VDI Disk").clicked() {
-                        let gb = self.disk_gb.trim().parse::<u32>().unwrap_or(20);
-                        self.spawn_command(
-                            "Disk Create",
-                            Command::DiskCreate {
-                                path: self.disk_path.clone(),
-                                size_gb: gb,
-                                confirm: self.confirm(),
-                            },
-                        );
-                    }
-                });
-                ui.separator();
-                if !self.last_action_summary.is_empty() {
-                    ui.label(RichText::new(&self.last_action_summary).strong());
-                }
-                if self.disks.is_empty() {
-                    ui.label(
-                        "No virtual disks listed yet. Click 'List Hard Disks' to query VirtualBox.",
-                    );
-                } else {
-                    egui::ScrollArea::vertical()
-                        .max_height(260.0)
-                        .show(ui, |ui| {
-                            egui::Grid::new("disk_list_grid")
-                                .striped(true)
-                                .spacing([12.0, 6.0])
-                                .show(ui, |ui| {
-                                    ui.label(RichText::new("State").strong());
-                                    ui.label(RichText::new("Format").strong());
-                                    ui.label(RichText::new("Capacity").strong());
-                                    ui.label(RichText::new("Location").strong());
-                                    ui.label(RichText::new("UUID").strong());
-                                    ui.end_row();
-                                    for d in &self.disks {
-                                        ui.label(&d.state);
-                                        ui.label(&d.format);
-                                        ui.label(&d.capacity);
-                                        ui.label(&d.location);
-                                        ui.label(RichText::new(&d.uuid).weak());
-                                        ui.end_row();
-                                    }
-                                });
-                        });
-                }
-                ui.separator();
-                egui::CollapsingHeader::new("Raw Command Output (JSON)")
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            ui.add(
-                                egui::TextEdit::multiline(&mut self.vm_output)
-                                    .desired_rows(8)
-                                    .desired_width(f32::INFINITY)
-                                    .font(egui::TextStyle::Monospace),
-                            );
-                        });
-                    });
-            }
+            Page::Snapshots => self.render_snapshots_page(ui, pal),
+            Page::Network => self.render_network_page(ui),
+            Page::Disks => self.render_disks_page(ui),
             Page::Isos => {
                 let colors = crate::iso_ui::IsoThemeColors {
                     card_bg: pal.card_bg,
@@ -2255,486 +1509,11 @@ impl eframe::App for VmApp {
                     }
                 }
             }
-            Page::Shot => {
-                ui.heading("VM Screenshot Capture");
-                ui.horizontal(|ui| {
-                    ui.label("Target VM:");
-                    ui.text_edit_singleline(&mut self.vm_name);
-                    ui.label("Output PNG Path:");
-                    ui.text_edit_singleline(&mut self.shot_out);
-                    if ui.button("Capture Screenshot").clicked() {
-                        let out_path = if self.shot_out.trim().is_empty() {
-                            let p = std::env::temp_dir()
-                                .join("vmcraft-screenshot.png")
-                                .to_string_lossy()
-                                .to_string();
-                            self.shot_out = p.clone();
-                            p
-                        } else {
-                            self.shot_out.clone()
-                        };
-                        self.spawn_command(
-                            "VM Screenshot",
-                            Command::VmShot {
-                                vm: self.vm_name.clone(),
-                                out: out_path,
-                            },
-                        );
-                    }
-                });
-                ui.separator();
-                if let Some(ref img) = self.shot_image {
-                    ui.label(RichText::new("Captured Framebuffer:").strong());
-                    if self.shot_texture.is_none() {
-                        self.shot_texture = Some(ui.ctx().load_texture(
-                            "vm_framebuffer",
-                            img.clone(),
-                            Default::default(),
-                        ));
-                    } else if let Some(ref mut tex) = self.shot_texture {
-                        tex.set(img.clone(), Default::default());
-                    }
-                    if let Some(ref tex) = self.shot_texture {
-                        egui::ScrollArea::both().max_height(320.0).show(ui, |ui| {
-                            ui.image(tex);
-                        });
-                    }
-                    ui.separator();
-                }
-                if !self.last_action_summary.is_empty() {
-                    ui.label(RichText::new(&self.last_action_summary).strong());
-                }
-                egui::CollapsingHeader::new("Raw Command Output (JSON)")
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            ui.add(
-                                egui::TextEdit::multiline(&mut self.vm_output)
-                                    .desired_rows(8)
-                                    .desired_width(f32::INFINITY)
-                                    .font(egui::TextStyle::Monospace),
-                            );
-                        });
-                    });
-            }
-            Page::Detonate => {
-                ui.heading("Air-Gapped Clean-Room Detonation & Triage");
-                ui.label(
-                    "Safely detonate untrusted keygens/patches inside an air-gapped guest (network cut), execute disassembler inside guest on target binary, extract clean disassembly, and auto-nuke & revert."
-                );
-                ui.separator();
-
-                ui.horizontal(|ui| {
-                    ui.label("Target VM:");
-                    ui.text_edit_singleline(&mut self.vm_name);
-                    ui.checkbox(&mut self.detonate_airgap, "Enforce Hard Airgap (0 egress)");
-                });
-
-                ui.horizontal(|ui| {
-                    ui.label("Untrusted Keygen / Sample:");
-                    ui.text_edit_singleline(&mut self.detonate_keygen);
-                });
-
-                ui.horizontal(|ui| {
-                    ui.label("Target Binary to Disassemble:");
-                    ui.text_edit_singleline(&mut self.detonate_target);
-                });
-
-                ui.horizontal(|ui| {
-                    ui.label("In-Guest Disassembler:");
-                    ui.text_edit_singleline(&mut self.detonate_disasm_exe);
-                    ui.label("Guest Output:");
-                    ui.text_edit_singleline(&mut self.detonate_guest_out);
-                });
-
-                ui.horizontal(|ui| {
-                    ui.label("Guest User:");
-                    ui.text_edit_singleline(&mut self.detonate_user);
-                    ui.label("Guest Password:");
-                    ui.text_edit_singleline(&mut self.detonate_pass);
-                    ui.label("Host Destination:");
-                    ui.text_edit_singleline(&mut self.detonate_host_out);
-                });
-
-                ui.horizontal(|ui| {
-                    if ui.button("💥 Detonate & Disassemble in Airgap").clicked() {
-                        let shot_path = std::env::temp_dir()
-                            .join("vmcraft-detonate.png")
-                            .to_string_lossy()
-                            .to_string();
-                        self.shot_out = shot_path.clone();
-                        self.spawn_command(
-                            "Pipeline Detonate",
-                            Command::PipelineDetonate {
-                                vm: self.vm_name.clone(),
-                                user: self.detonate_user.clone(),
-                                pass: self.detonate_pass.clone(),
-                                keygen: if self.detonate_keygen.trim().is_empty() {
-                                    None
-                                } else {
-                                    Some(self.detonate_keygen.clone())
-                                },
-                                target_binary: self.detonate_target.clone(),
-                                disassembler_exe: self.detonate_disasm_exe.clone(),
-                                disassembler_args: vec![
-                                    "-B".to_string(),
-                                    format!("-o{}", self.detonate_guest_out),
-                                    "C:\\detonate\\target.bin".to_string(),
-                                ],
-                                guest_output: self.detonate_guest_out.clone(),
-                                host_output: self.detonate_host_out.clone(),
-                                screenshot: Some(shot_path),
-                                confirm: self.confirm(),
-                            },
-                        );
-                    }
-
-                    if ui.button("✂ Sever Network (Airgap Now)").clicked() {
-                        self.spawn_command(
-                            "Airgap Sever",
-                            Command::AirgapSet {
-                                vm: self.vm_name.clone(),
-                                disconnect: true,
-                            },
-                        );
-                    }
-
-                    if ui.button("🔌 Reconnect Network").clicked() {
-                        self.spawn_command(
-                            "Airgap Reconnect",
-                            Command::AirgapSet {
-                                vm: self.vm_name.clone(),
-                                disconnect: false,
-                            },
-                        );
-                    }
-
-                    if ui.button("🚨 Emergency Nuke & Purge VM").clicked() {
-                        self.spawn_command(
-                            "Emergency Nuke",
-                            Command::VmStop {
-                                vm: self.vm_name.clone(),
-                                force: true,
-                                confirm: self.confirm(),
-                            },
-                        );
-                    }
-                });
-
-                ui.separator();
-                // Interactive split: Telemetry on left/top, Disassembly Output on right/bottom
-                ui.columns(2, |cols| {
-                    cols[0].vertical(|ui| {
-                        ui.label(RichText::new("Detonation Progress & Telemetry:").strong());
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            ui.add(
-                                egui::TextEdit::multiline(&mut self.vm_output)
-                                    .desired_rows(14)
-                                    .desired_width(f32::INFINITY)
-                                    .font(egui::TextStyle::Monospace),
-                            );
-                        });
-                    });
-
-                    cols[1].vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Extracted Disassembly Studio:").strong());
-                            if ui.button("📂 Load from Host Output").clicked() {
-                                if let Ok(content) =
-                                    std::fs::read_to_string(&self.detonate_host_out)
-                                {
-                                    self.disasm_code = content;
-                                }
-                            }
-                        });
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            ui.add(
-                                egui::TextEdit::multiline(&mut self.disasm_code)
-                                    .desired_rows(14)
-                                    .desired_width(f32::INFINITY)
-                                    .font(egui::TextStyle::Monospace),
-                            );
-                        });
-                    });
-                });
-            }
-            Page::Swarm => {
-                ui.heading("Firecracker Micro-VMs (WSL2 /dev/kvm)");
-                ui.label(
-                    "Probes, spawns, lists, and terminates Firecracker micro-VM processes inside WSL2.",
-                );
-                ui.separator();
-
-                ui.horizontal(|ui| {
-                    if ui.button("🔍 Probe KVM & Firecracker").clicked() {
-                        self.spawn_command("Firecracker Probe", Command::FirecrackerProbe);
-                    }
-                    if ui.button("📋 List Active Micro-VMs").clicked() {
-                        self.spawn_command("Firecracker List", Command::FirecrackerList);
-                    }
-                    if let Some(kvm) = self.swarm_kvm_available {
-                        let (bg, fg, label) = if kvm {
-                            (
-                                egui::Color32::from_rgb(6, 78, 59),
-                                ACCENT_EMERALD,
-                                "/dev/kvm: available",
-                            )
-                        } else {
-                            (
-                                egui::Color32::from_rgb(127, 29, 29),
-                                egui::Color32::from_rgb(254, 202, 202),
-                                "/dev/kvm: unavailable",
-                            )
-                        };
-                        render_badge(ui, label, bg, fg);
-                    }
-                    if let Some(installed) = self.swarm_fc_installed {
-                        let (bg, fg, label) = if installed {
-                            (
-                                egui::Color32::from_rgb(8, 51, 68),
-                                ACCENT_CYAN,
-                                "firecracker: installed",
-                            )
-                        } else {
-                            (
-                                egui::Color32::from_rgb(67, 20, 7),
-                                ACCENT_AMBER,
-                                "firecracker: not found",
-                            )
-                        };
-                        render_badge(ui, label, bg, fg);
-                    }
-                });
-
-                if let Some(ref reason) = self.swarm_probe_reason {
-                    ui.colored_label(ACCENT_AMBER, format!("Probe note: {reason}"));
-                }
-
-                ui.horizontal(|ui| {
-                    ui.label("VM ID:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.swarm_spawn_id).desired_width(120.0),
-                    );
-                    ui.label("Kernel:");
-                    ui.text_edit_singleline(&mut self.swarm_kernel);
-                    ui.label("Rootfs:");
-                    ui.text_edit_singleline(&mut self.swarm_rootfs);
-                    if ui.button("🚀 Spawn Micro-VM").clicked() {
-                        self.spawn_command(
-                            "Firecracker Spawn",
-                            Command::FirecrackerSpawn {
-                                vm_id: self.swarm_spawn_id.clone(),
-                                vcpu_count: 1,
-                                mem_size_mib: 128,
-                                kernel_path: self.swarm_kernel.clone(),
-                                rootfs_path: self.swarm_rootfs.clone(),
-                                boot_args: None,
-                                confirm: self.confirm(),
-                            },
-                        );
-                    }
-                    if ui.button("🛑 Kill VM ID").clicked() {
-                        self.spawn_command(
-                            "Firecracker Kill",
-                            Command::FirecrackerKill {
-                                vm_id: self.swarm_spawn_id.clone(),
-                                confirm: self.confirm(),
-                            },
-                        );
-                    }
-                });
-
-                ui.separator();
-                ui.label(
-                    RichText::new(format!(
-                        "Active Firecracker Processes ({}):",
-                        self.swarm_instances.len()
-                    ))
-                    .strong(),
-                );
-
-                if self.swarm_instances.is_empty() {
-                    ui.label(
-                        "No active Firecracker processes reported. Click 'List Active Micro-VMs' to query WSL2.",
-                    );
-                } else {
-                    let mut clicked_idx: Option<usize> = None;
-                    egui::Grid::new("firecracker_instances_grid")
-                        .striped(true)
-                        .show(ui, |ui| {
-                            ui.label(RichText::new("PID").strong());
-                            ui.label(RichText::new("Binary").strong());
-                            ui.label(RichText::new("Action").strong());
-                            ui.end_row();
-                            for (idx, inst) in self.swarm_instances.iter().enumerate() {
-                                let selected = self.swarm_selected_idx == Some(idx);
-                                if ui.selectable_label(selected, &inst.pid).clicked() {
-                                    clicked_idx = Some(idx);
-                                }
-                                ui.label(&inst.binary);
-                                ui.label("running");
-                                ui.end_row();
-                            }
-                        });
-                    if let Some(idx) = clicked_idx {
-                        self.swarm_selected_idx = Some(idx);
-                    }
-                }
-
-                ui.separator();
-                if !self.last_action_summary.is_empty() {
-                    ui.label(RichText::new(&self.last_action_summary).strong());
-                }
-                egui::CollapsingHeader::new("Raw Telemetry Output (JSON)")
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            ui.add(
-                                egui::TextEdit::multiline(&mut self.vm_output)
-                                    .desired_rows(6)
-                                    .desired_width(f32::INFINITY)
-                                    .font(egui::TextStyle::Monospace),
-                            );
-                        });
-                    });
-            }
-            Page::Sandbox => {
-                ui.heading("Ephemeral Sandbox Execution");
-                ui.label("Executes Python or PowerShell in an isolated 30s timeout sandbox.");
-                ui.horizontal(|ui| {
-                    ui.label("Language:");
-                    if ui
-                        .selectable_label(self.sandbox_lang == "python", "Python")
-                        .clicked()
-                    {
-                        self.sandbox_lang = "python".to_string();
-                        if self.sandbox_code.trim() == "Write-Output 'hi-vm'" {
-                            self.sandbox_code = "print('hi-vm')".to_string();
-                        }
-                    }
-                    if ui
-                        .selectable_label(self.sandbox_lang == "powershell", "PowerShell")
-                        .clicked()
-                    {
-                        self.sandbox_lang = "powershell".to_string();
-                        if self.sandbox_code.trim() == "print('hi-vm')" {
-                            self.sandbox_code = "Write-Output 'hi-vm'".to_string();
-                        }
-                    }
-                });
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.sandbox_code)
-                        .desired_rows(6)
-                        .desired_width(f32::INFINITY)
-                        .font(egui::TextStyle::Monospace),
-                );
-                if ui.button("▶ Run Sandbox").clicked() {
-                    let code = self.sandbox_code.clone();
-                    let lang = self.sandbox_lang.clone();
-                    self.spawn_command("Sandbox Run", Command::SandboxRun { lang, code });
-                }
-                ui.separator();
-                ui.label(RichText::new("Sandbox Output:").strong());
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.sandbox_output)
-                            .desired_rows(8)
-                            .desired_width(f32::INFINITY)
-                            .font(egui::TextStyle::Monospace),
-                    );
-                });
-            }
-            Page::Commands => {
-                ui.heading("Craft Command Bus Registry & Interactive Runner");
-                ui.label(
-                    "Deterministic semantic command bus per mcp-central-docs/standards/rust-artcraft/CRAFT_COMMAND_BUS.md",
-                );
-                ui.separator();
-
-                let mut run_cmd_opt: Option<(&'static str, Command)> = None;
-
-                ui.collapsing("Interactive Bus Dispatch", |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label("Command ID:");
-                        ui.text_edit_singleline(&mut self.bus_cmd);
-                        ui.label("Params (JSON):");
-                        ui.text_edit_singleline(&mut self.bus_params);
-                        if ui.button("▶ Dispatch Bus").clicked() {
-                            let params_val: serde_json::Value =
-                                serde_json::from_str(&self.bus_params)
-                                    .unwrap_or(serde_json::json!({}));
-                            match vmcraft_core::parse_command(&self.bus_cmd, &params_val) {
-                                Ok(cmd) => {
-                                    run_cmd_opt = Some(("Bus Command", cmd));
-                                }
-                                Err(e) => {
-                                    self.vm_output = format!("=== Bus Error ===\n{e}");
-                                }
-                            }
-                        }
-                    });
-                });
-
-                ui.separator();
-                ui.label(RichText::new("Registered Commands Catalog:").strong());
-
-                let catalog = vmcraft_core::commands_catalog();
-                if let Some(arr) = catalog.as_array() {
-                    egui::ScrollArea::vertical()
-                        .max_height(280.0)
-                        .show(ui, |ui| {
-                            egui::Grid::new("bus_catalog_grid")
-                                .striped(true)
-                                .spacing([12.0, 6.0])
-                                .show(ui, |ui| {
-                                    ui.label(RichText::new("ID").strong());
-                                    ui.label(RichText::new("Label").strong());
-                                    ui.label(RichText::new("Description").strong());
-                                    ui.label(RichText::new("Action").strong());
-                                    ui.end_row();
-
-                                    for item in arr {
-                                        let id =
-                                            item.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                                        let label = item
-                                            .get("label")
-                                            .and_then(|v| v.as_str())
-                                            .unwrap_or("");
-                                        let desc = item
-                                            .get("description")
-                                            .and_then(|v| v.as_str())
-                                            .unwrap_or("");
-
-                                        ui.label(RichText::new(id).monospace().color(pal.accent));
-                                        ui.label(label);
-                                        ui.label(RichText::new(desc).weak());
-
-                                        let id_string = id.to_string();
-                                        if ui.button("Populate").clicked() {
-                                            self.bus_cmd = id_string;
-                                            self.bus_params = "{}".to_string();
-                                        }
-                                        ui.end_row();
-                                    }
-                                });
-                        });
-                }
-
-                if let Some((title, cmd)) = run_cmd_opt {
-                    self.spawn_command(title, cmd);
-                }
-
-                ui.separator();
-                ui.label(RichText::new("Execution Output:").strong());
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.vm_output)
-                            .desired_rows(8)
-                            .desired_width(f32::INFINITY)
-                            .font(egui::TextStyle::Monospace),
-                    );
-                });
-            }
+            Page::Shot => self.render_shot_page(ui),
+            Page::Detonate => self.render_detonate_page(ui),
+            Page::Swarm => self.render_swarm_page(ui),
+            Page::Sandbox => self.render_sandbox_page(ui),
+            Page::Commands => self.render_commands_page(ui, pal),
             Page::Help => {
                 let colors = crate::help_ui::HelpThemeColors {
                     card_bg: pal.card_bg,
@@ -2749,133 +1528,14 @@ impl eframe::App for VmApp {
             }
         }
 
-        // Command Palette modal (Ctrl+K / Ctrl+Shift+P)
-        if self.show_palette {
-            let mut open = self.show_palette;
-            let mut exec_cmd: Option<(String, Command)> = None;
-            egui::Window::new("Command Palette")
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(true)
-                .default_width(520.0)
-                .show(ui.ctx(), |ui| {
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(&mut self.palette_query)
-                            .hint_text("Type a command ID or keyword (e.g. vm.list, firecracker, snapshot)...")
-                            .desired_width(f32::INFINITY),
-                    );
-                    resp.request_focus();
-                    let matches = filter_palette_commands(&self.palette_query);
-                    let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if enter_pressed {
-                        if let Some((id, _, _)) = matches.first() {
-                            if let Ok(cmd) = vmcraft_core::parse_command(id, &serde_json::json!({}))
-                            {
-                                exec_cmd = Some((format!("Palette: {id}"), cmd));
-                                self.show_palette = false;
-                            } else {
-                                self.bus_cmd = id.clone();
-                                self.bus_params = "{}".to_string();
-                                self.page = Page::Commands;
-                                self.show_palette = false;
-                            }
-                        }
-                    }
-                    ui.separator();
-                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                        for (id, label, desc) in matches.into_iter().take(20) {
-                            if ui
-                                .selectable_label(false, format!("{id}  -  {label} ({desc})"))
-                                .clicked()
-                            {
-                                self.bus_cmd = id;
-                                self.bus_params = "{}".to_string();
-                                self.page = Page::Commands;
-                                self.show_palette = false;
-                            }
-                        }
-                    });
-                });
-            if !open {
-                self.show_palette = false;
-            }
-            if let Some((title, cmd)) = exec_cmd {
-                self.spawn_command(title, cmd);
-            }
-        }
-
-        // Keyboard Shortcuts modal (F1 / Ctrl+/)
-        if self.show_shortcuts {
-            let mut open = self.show_shortcuts;
-            egui::Window::new("Keyboard Shortcuts")
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .show(ui.ctx(), |ui| {
-                    egui::Grid::new("shortcuts_grid")
-                        .striped(true)
-                        .show(ui, |ui| {
-                            ui.label(RichText::new("Ctrl+K / Ctrl+Shift+P").strong());
-                            ui.label("Open Command Palette");
-                            ui.end_row();
-                            ui.label(RichText::new("F1 / Ctrl+/").strong());
-                            ui.label("Open Keyboard Shortcuts");
-                            ui.end_row();
-                            ui.label(RichText::new("F5").strong());
-                            ui.label("Refresh Hypervisors & VM List");
-                            ui.end_row();
-                            ui.label(RichText::new("Ctrl+MouseWheel").strong());
-                            ui.label("Zoom In / Out");
-                            ui.end_row();
-                            ui.label(RichText::new("Ctrl+1").strong());
-                            ui.label("Reset Zoom (100%)");
-                            ui.end_row();
-                            ui.label(RichText::new("Ctrl+B").strong());
-                            ui.label("Show / Hide Tab Bar");
-                            ui.end_row();
-                            ui.label(RichText::new("Ctrl+Q").strong());
-                            ui.label("Quit Application");
-                            ui.end_row();
-                        });
-                });
-            self.show_shortcuts = open;
-        }
-
-        // Licenses & Notices modal
-        if self.show_licenses {
-            let mut open = self.show_licenses;
-            egui::Window::new("Licenses & Notices")
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .show(ui.ctx(), |ui| {
-                    ui.label("Dual-licensed under MIT OR Apache-2.0.");
-                    ui.label("Zero-unwrap / zero-panic workspace clippy policy enforced.");
-                    ui.label("Independent community ArtCraft workstation (not affiliated with Storyteller / Storytold).");
-                });
-            self.show_licenses = open;
-        }
-
-        // About modal
-        if self.show_about {
-            let mut open = self.show_about;
-            egui::Window::new("About vmcraft")
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .show(ui.ctx(), |ui| {
-                    ui.heading("vmcraft v0.1.0");
-                    ui.label("Pure-Rust ArtCraft VM Workstation (L1 Core + L2 CLI/MCP + L3 egui).");
-                    ui.label("Supports VirtualBox 7+, Windows Hyper-V, and WSL2 Firecracker KVM.");
-                });
-            self.show_about = open;
-        }
+        self.render_modals(ui);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parsers::filter_palette_commands;
 
     #[test]
     fn page_labels_are_distinct() {

@@ -3,6 +3,11 @@ use eframe::egui;
 mod app;
 mod help_ui;
 mod iso_ui;
+mod modals;
+mod pages_infra;
+mod pages_ops;
+mod parsers;
+mod theme;
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
