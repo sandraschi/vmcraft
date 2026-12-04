@@ -22,5 +22,4 @@ reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
 chrono = "0.4"
 uuid = { version = "1", features = ["v4", "v5"] }
 eframe = "0.37"
-keyring = "4"
 sha2 = "0.10"

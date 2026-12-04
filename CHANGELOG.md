@@ -1,5 +1,11 @@
 # Changelog - vmcraft
 
+## [2026-12-04] v0.2.0 - ISO Library & Fetcher, Live VM State, Modular UI & 60 Tests
+- **ISO Library & Fetcher**: Added `crates/vmcraft-core/src/iso.rs` (Linux/UEFI/Fido catalog, HTTPS download, SHA-256 verification, VM optical attach), 5 CLI/MCP tools (`vmcraft.iso_*`), and the `ISOs` tab (`iso_ui.rs`).
+- **Live VM State & Dashboard**: `vm_list` queries `VBoxManage list runningvms` for live `running`/`off` state; added 4 Dashboard KPI cards, VM search/filter chips, `Recent Activity` feed, in-GUI Guest Runner & Clean-Room Linux Craft Test card, and theme-aware Dark/Light `Palette`.
+- **Modularization & Hygiene**: Extracted `theme.rs`, `parsers.rs`, `pages_infra.rs`, `pages_ops.rs`, `modals.rs`, and `help_ui.rs` from `app.rs`; removed unused `serde_yaml`/`keyring` deps and moved `uuid` to `[dev-dependencies]`; updated MCP protocol to `2026-07-28`; fixed PS 5.1 `start.ps1` module loading.
+- **Verification**: 60 workspace tests passing, `clippy -D warnings` clean, `fmt --check` clean, CI green on Windows and Linux.
+
 ## [2026-11-24] Unreleased (post-v0.1.0)
 - L1 (`vmcraft-core`):
   - `vm_list` now queries `VBoxManage list runningvms` alongside `list vms` and attaches live `state: "running" | "off"` to every VirtualBox VM.
