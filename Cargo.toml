@@ -23,5 +23,4 @@ chrono = "0.4"
 uuid = { version = "1", features = ["v4", "v5"] }
 eframe = "0.37"
 keyring = "4"
-serde_yaml = "0.9"
 sha2 = "0.10"

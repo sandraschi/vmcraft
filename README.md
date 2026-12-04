@@ -15,7 +15,7 @@ Status: **v0.1.0 (pre-1.0, T2 test floor met; 60 workspace tests; CI green)** - 
 - Conversion Dossier: [docs/CONVERSION_DOSSIER.md](docs/CONVERSION_DOSSIER.md)
 - Audit Log: [docs/CONVERSION_LOG.md](docs/CONVERSION_LOG.md)
 - Agent Guide: [AGENTS.md](AGENTS.md)
-- Handover: [HANDOVER.md](HANDOVER.md)
+- Handover: [HANDOVER_2026-11-24_1807_unknown_legacy-handover.md](HANDOVER_2026-11-24_1807_unknown_legacy-handover.md)
 
 ## Install
 
