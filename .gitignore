@@ -18,3 +18,7 @@ data/
 .env
 CHANGELOG.local.md
 /dist
+
+# editor and agent backup files
+*.bak-*
+*.bak_*
