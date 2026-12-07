@@ -7,6 +7,10 @@
 
 Pure-Rust ArtCraft Virtual Machine workstation for local virtualization management and agentic tooling. One unified Rust workspace providing an in-process core domain library (L1), a dual-mode human CLI and JSON-RPC Model Context Protocol (MCP) server (L2), and an interactive native egui desktop workstation (L3).
 
+> **Owner's Manual (Read on iPhone / Tablet / Desktop)**: Download the [**EPUB 3 e-book**](https://github.com/sandraschi/vmcraft/releases/download/v0.2.0/vmcraft-manual-v0.2.0.epub) (Apple Books, Kindle, Kobo, Calibre) or the [**Print-Ready A5 PDF**](https://github.com/sandraschi/vmcraft/releases/download/v0.2.0/vmcraft-manual-v0.2.0.pdf) ([source files](docs/booklet/)).
+>
+> **Sub-Guides**: [Workstation & Hypervisors](docs/01_workstation_and_hypervisors.md) · [ISOs, Snapshots & Storage](docs/02_isos_snapshots_and_storage.md) · [Detonate, Airgap & Sandbox](docs/03_detonate_airgap_and_sandbox.md) · [CLI & MCP](docs/04_cli_and_mcp.md)
+
 Status: **v0.2.0 (pre-1.0, T2 test floor met; 60 workspace tests; CI green)** - L1 core + L2 CLI/MCP + L3 egui desktop app, multi-hypervisor VirtualBox 7+, Hyper-V, and Firecracker KVM Micro-VMs (via WSL2), Linux/UEFI/Fido ISO Library & Fetcher, ArtCraft Command Bus, Clean-Room Detonation Pipeline & Airgap Isolation.
 
 - User Help Guide: [HELP.md](HELP.md)
