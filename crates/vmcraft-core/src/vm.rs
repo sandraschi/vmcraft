@@ -103,12 +103,22 @@ fn valid_ipv4(value: &str) -> bool {
     })
 }
 
+/// True when `run_capture` failed to start the process at all (as opposed to
+/// the process running and exiting non-zero or timing out).
+pub(crate) fn is_spawn_failure(err: &str) -> bool {
+    err.starts_with("spawn ")
+}
+
+/// Run VBoxManage, trying each candidate path. Only a spawn failure moves on to
+/// the next candidate: a real VBoxManage failure is returned as is, so the
+/// reason is not masked and a mutating command is never run twice.
 async fn run_vbox(args: &[&str], secs: u64) -> Result<String, String> {
     let mut last_err = String::from("no VBoxManage candidate");
     for cand in vboxmanage_candidates() {
         match run_capture(&cand, args, secs).await {
             Ok(out) => return Ok(out),
-            Err(e) => last_err = e,
+            Err(e) if is_spawn_failure(&e) => last_err = e,
+            Err(e) => return Err(e),
         }
     }
     Err(last_err)
@@ -251,6 +261,424 @@ pub async fn hyperv_stop(vm: &str, force: bool, confirm: bool) -> Value {
         Ok(_) => json!({"tool": "hyperv_stop", "status": "ok", "vm": vm, "action": "stop"}),
         Err(e) => json!({"tool": "hyperv_stop", "status": "error", "vm": vm, "reason": e}),
     }
+}
+
+const NAME_RULE: &str = "must be 1..64 chars [A-Za-z0-9 _-.()]";
+
+fn err_name(tool: &str, what: &str) -> Value {
+    json!({"tool": tool, "status": "error", "reason": format!("{what} {NAME_RULE}")})
+}
+
+fn to_strings(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| (*s).to_string()).collect()
+}
+
+async fn run_vbox_owned(args: &[String], secs: u64) -> Result<String, String> {
+    let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    run_vbox(&refs, secs).await
+}
+
+/// Parse `VBoxManage guestproperty get` output; None when unset or not IPv4.
+pub(crate) fn parse_guest_ip(output: &str) -> Option<String> {
+    output
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("Value:"))
+        .map(|v| v.trim().to_string())
+        .filter(|v| valid_ipv4(v))
+}
+
+/// Guest IPv4 as reported by Guest Additions (read-only). For NAT guests this is
+/// the guest-internal address; use `vm.portforward` to reach it from the host.
+pub async fn vm_ip(vm: &str) -> Value {
+    if !valid_name(vm, 64) {
+        return err_name("vm_ip", "vm");
+    }
+    let args = to_strings(&[
+        "guestproperty",
+        "get",
+        vm.trim(),
+        "/VirtualBox/GuestInfo/Net/0/V4/IP",
+    ]);
+    match run_vbox_owned(&args, 15).await {
+        Ok(out) => match parse_guest_ip(&out) {
+            Some(ip) => json!({"tool": "vm_ip", "status": "ok", "vm": vm.trim(), "ip": ip}),
+            None => json!({"tool": "vm_ip", "status": "error", "vm": vm.trim(),
+                "reason": "no IPv4 reported (VM off, Guest Additions missing, or no address yet)"}),
+        },
+        Err(e) => json!({"tool": "vm_ip", "status": "error", "vm": vm.trim(), "reason": e}),
+    }
+}
+
+/// NAT port-forward rule bound to host loopback only; privileged host ports refused.
+pub(crate) fn natpf_rule(
+    name: &str,
+    proto: &str,
+    host_port: u16,
+    guest_port: u16,
+) -> Result<String, String> {
+    let name = name.trim();
+    if !valid_token(name, 32) {
+        return Err("rule name must be 1..32 chars [A-Za-z0-9_.-]".to_string());
+    }
+    if proto != "tcp" && proto != "udp" {
+        return Err("proto must be tcp or udp".to_string());
+    }
+    if host_port < 1024 {
+        return Err("host_port must be 1024..65535 (privileged ports refused)".to_string());
+    }
+    if guest_port == 0 {
+        return Err("guest_port must be 1..65535".to_string());
+    }
+    Ok(format!(
+        "{name},{proto},127.0.0.1,{host_port},,{guest_port}"
+    ))
+}
+
+pub(crate) fn portforward_args(
+    vm: &str,
+    running: bool,
+    action: &str,
+    rule_or_name: &str,
+) -> Vec<String> {
+    let mut v = if running {
+        to_strings(&["controlvm", vm, "natpf1"])
+    } else {
+        to_strings(&["modifyvm", vm, "--natpf1"])
+    };
+    if action == "remove" {
+        v.push("delete".to_string());
+    }
+    v.push(rule_or_name.to_string());
+    v
+}
+
+pub(crate) fn parse_vm_running(info: &str) -> bool {
+    info.lines().any(|l| l.trim() == "VMState=\"running\"")
+}
+
+/// Directory holding the VM settings file, from `showvminfo --machinereadable`.
+pub(crate) fn parse_cfg_dir(info: &str) -> Option<String> {
+    let line = info
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("CfgFile=\""))?;
+    let path = line.strip_suffix('"')?.replace("\\\\", "\\");
+    let idx = path.rfind(['\\', '/'])?;
+    path.get(..idx).map(|s| s.to_string())
+}
+
+async fn vm_info_text(vm: &str) -> Result<String, String> {
+    run_vbox(&["showvminfo", vm, "--machinereadable"], 20).await
+}
+
+/// Add or remove a NAT port forward (loopback only). Works running or powered off.
+pub async fn vm_portforward(
+    vm: &str,
+    action: &str,
+    name: &str,
+    proto: &str,
+    host_port: u16,
+    guest_port: u16,
+    confirm: bool,
+) -> Value {
+    if let Some(g) = gate("vm_portforward", confirm) {
+        return g;
+    }
+    if !valid_name(vm, 64) {
+        return err_name("vm_portforward", "vm");
+    }
+    let spec = match action {
+        "add" => natpf_rule(name, proto, host_port, guest_port),
+        "remove" if valid_token(name.trim(), 32) => Ok(name.trim().to_string()),
+        "remove" => Err("rule name must be 1..32 chars [A-Za-z0-9_.-]".to_string()),
+        _ => Err("action must be add or remove".to_string()),
+    };
+    let spec = match spec {
+        Ok(s) => s,
+        Err(e) => return json!({"tool": "vm_portforward", "status": "error", "reason": e}),
+    };
+    let running = match vm_info_text(vm.trim()).await {
+        Ok(t) => parse_vm_running(&t),
+        Err(e) => return json!({"tool": "vm_portforward", "status": "error", "reason": e}),
+    };
+    let args = portforward_args(vm.trim(), running, action, &spec);
+    match run_vbox_owned(&args, 30).await {
+        Ok(_) => json!({"tool": "vm_portforward", "status": "ok", "vm": vm.trim(),
+            "action": action, "rule": spec, "live": running}),
+        Err(e) => {
+            json!({"tool": "vm_portforward", "status": "error", "vm": vm.trim(), "reason": e})
+        }
+    }
+}
+
+pub(crate) fn clone_args(
+    vm: &str,
+    new_name: &str,
+    snapshot: Option<&str>,
+    linked: bool,
+) -> Result<Vec<String>, String> {
+    if !valid_name(vm, 64) || !valid_name(new_name, 64) {
+        return Err(format!("vm and new_name {NAME_RULE}"));
+    }
+    if vm.trim() == new_name.trim() {
+        return Err("new_name must differ from the source vm".to_string());
+    }
+    if linked && snapshot.is_none() {
+        return Err("a linked clone needs a snapshot".to_string());
+    }
+    let mut v = to_strings(&[
+        "clonevm",
+        vm.trim(),
+        "--name",
+        new_name.trim(),
+        "--register",
+        "--mode",
+        "machine",
+    ]);
+    if let Some(s) = snapshot {
+        if !valid_name(s, 64) {
+            return Err(format!("snapshot {NAME_RULE}"));
+        }
+        v.push("--snapshot".to_string());
+        v.push(s.trim().to_string());
+    }
+    if linked {
+        v.push("--options".to_string());
+        v.push("link".to_string());
+    }
+    Ok(v)
+}
+
+/// Clone a VM (full by default; linked needs a snapshot). The source is never modified.
+pub async fn vm_clone(
+    vm: &str,
+    new_name: &str,
+    snapshot: Option<&str>,
+    linked: bool,
+    confirm: bool,
+) -> Value {
+    if let Some(g) = gate("vm_clone", confirm) {
+        return g;
+    }
+    let args = match clone_args(vm, new_name, snapshot, linked) {
+        Ok(a) => a,
+        Err(e) => return json!({"tool": "vm_clone", "status": "error", "reason": e}),
+    };
+    match run_vbox_owned(&args, 1800).await {
+        Ok(out) => json!({"tool": "vm_clone", "status": "ok", "vm": vm.trim(),
+            "new_name": new_name.trim(), "linked": linked,
+            "output": out.chars().take(1000).collect::<String>()}),
+        Err(e) => json!({"tool": "vm_clone", "status": "error", "vm": vm.trim(), "reason": e}),
+    }
+}
+
+/// Ordered VBoxManage argument lists to configure a powered-off VM.
+pub(crate) fn configure_steps(
+    vm: &str,
+    cpus: Option<u32>,
+    efi: bool,
+    tpm2: bool,
+    disk: Option<(&str, u32)>,
+) -> Result<Vec<Vec<String>>, String> {
+    if !valid_name(vm, 64) {
+        return Err(format!("vm {NAME_RULE}"));
+    }
+    if cpus.is_none() && !efi && !tpm2 && disk.is_none() {
+        return Err("nothing to configure (give cpus, efi, tpm2 or disk_gb)".to_string());
+    }
+    if let Some(c) = cpus {
+        if !(1..=64).contains(&c) {
+            return Err("cpus must be 1..64".to_string());
+        }
+    }
+    let vm = vm.trim();
+    let mut steps: Vec<Vec<String>> = Vec::new();
+    if cpus.is_some() || efi || tpm2 {
+        let mut m = to_strings(&["modifyvm", vm]);
+        if let Some(c) = cpus {
+            m.push("--cpus".to_string());
+            m.push(c.to_string());
+        }
+        if efi {
+            m.push("--firmware".to_string());
+            m.push("efi".to_string());
+        }
+        if tpm2 {
+            m.push("--tpm-type".to_string());
+            m.push("2.0".to_string());
+        }
+        steps.push(m);
+    }
+    if let Some((dir, gb)) = disk {
+        if !(1..=2048).contains(&gb) {
+            return Err("disk_gb must be 1..2048".to_string());
+        }
+        let sep = if dir.contains('\\') || !dir.contains('/') {
+            '\\'
+        } else {
+            '/'
+        };
+        let path = format!("{}{}{}.vdi", dir.trim_end_matches(['\\', '/']), sep, vm);
+        let mb = (u64::from(gb) * 1024).to_string();
+        steps.push(vec![
+            "createmedium".to_string(),
+            "disk".to_string(),
+            "--filename".to_string(),
+            path.clone(),
+            "--size".to_string(),
+            mb,
+            "--format".to_string(),
+            "VDI".to_string(),
+        ]);
+        steps.push(to_strings(&[
+            "storagectl",
+            vm,
+            "--name",
+            "SATA",
+            "--add",
+            "sata",
+            "--controller",
+            "IntelAhci",
+        ]));
+        steps.push(vec![
+            "storageattach".to_string(),
+            vm.to_string(),
+            "--storagectl".to_string(),
+            "SATA".to_string(),
+            "--port".to_string(),
+            "0".to_string(),
+            "--device".to_string(),
+            "0".to_string(),
+            "--type".to_string(),
+            "hdd".to_string(),
+            "--medium".to_string(),
+            path,
+        ]);
+    }
+    Ok(steps)
+}
+
+/// Configure a powered-off VM: CPUs, EFI firmware, TPM 2.0 (Windows 11), and a new
+/// system disk created next to the VM settings file. Stops at the first failing step.
+pub async fn vm_configure(
+    vm: &str,
+    cpus: Option<u32>,
+    efi: bool,
+    tpm2: bool,
+    disk_gb: Option<u32>,
+    confirm: bool,
+) -> Value {
+    if let Some(g) = gate("vm_configure", confirm) {
+        return g;
+    }
+    if !valid_name(vm, 64) {
+        return err_name("vm_configure", "vm");
+    }
+    let info = match vm_info_text(vm.trim()).await {
+        Ok(t) => t,
+        Err(e) => return json!({"tool": "vm_configure", "status": "error", "reason": e}),
+    };
+    if parse_vm_running(&info) {
+        return json!({"tool": "vm_configure", "status": "error",
+            "reason": "vm must be powered off to configure it"});
+    }
+    let dir = if disk_gb.is_some() {
+        match parse_cfg_dir(&info) {
+            Some(d) => Some(d),
+            None => {
+                return json!({"tool": "vm_configure", "status": "error",
+                    "reason": "could not determine the VM folder from showvminfo"})
+            }
+        }
+    } else {
+        None
+    };
+    let disk = match (&dir, disk_gb) {
+        (Some(d), Some(g)) => Some((d.as_str(), g)),
+        _ => None,
+    };
+    let steps = match configure_steps(vm, cpus, efi, tpm2, disk) {
+        Ok(s) => s,
+        Err(e) => return json!({"tool": "vm_configure", "status": "error", "reason": e}),
+    };
+    let total = steps.len();
+    for (i, step) in steps.iter().enumerate() {
+        if let Err(e) = run_vbox_owned(step, 120).await {
+            return json!({"tool": "vm_configure", "status": "error", "vm": vm.trim(),
+                "reason": e, "failed_step": i + 1, "steps_total": total});
+        }
+    }
+    json!({"tool": "vm_configure", "status": "ok", "vm": vm.trim(), "steps": total})
+}
+
+pub(crate) fn hyperv_snapshot_script(op: &str, vm: &str, snap: &str) -> Result<String, String> {
+    if !valid_name(vm, 64) {
+        return Err(format!("vm {NAME_RULE}"));
+    }
+    let v = vm.trim().replace('\'', "''");
+    if op == "list" {
+        return Ok(format!(
+            "Get-VMSnapshot -VMName '{v}' | Select-Object Name,CreationTime,ParentSnapshotName | ConvertTo-Json -Compress"
+        ));
+    }
+    if !valid_name(snap, 64) {
+        return Err(format!("snap {NAME_RULE}"));
+    }
+    let s = snap.trim().replace('\'', "''");
+    match op {
+        "create" => Ok(format!("Checkpoint-VM -Name '{v}' -SnapshotName '{s}'")),
+        "restore" => Ok(format!(
+            "Restore-VMSnapshot -VMName '{v}' -Name '{s}' -Confirm:$false"
+        )),
+        "delete" => Ok(format!(
+            "Remove-VMSnapshot -VMName '{v}' -Name '{s}' -Confirm:$false"
+        )),
+        _ => Err("op must be list, create, restore or delete".to_string()),
+    }
+}
+
+async fn hyperv_snapshot_run(tool: &str, op: &str, vm: &str, snap: &str) -> Value {
+    let script = match hyperv_snapshot_script(op, vm, snap) {
+        Ok(s) => s,
+        Err(e) => return json!({"tool": tool, "status": "error", "reason": e}),
+    };
+    match run_capture(
+        "powershell",
+        &["-NoProfile", "-NonInteractive", "-Command", &script],
+        120,
+    )
+    .await
+    {
+        Ok(out) => {
+            json!({"tool": tool, "status": "ok", "vm": vm.trim(), "snap": snap.trim(),
+                "output": out.chars().take(2000).collect::<String>()})
+        }
+        Err(e) => json!({"tool": tool, "status": "error", "vm": vm.trim(), "reason": e}),
+    }
+}
+
+pub async fn hyperv_snapshot_list(vm: &str) -> Value {
+    hyperv_snapshot_run("hyperv_snapshot_list", "list", vm, "").await
+}
+
+pub async fn hyperv_snapshot_create(vm: &str, snap: &str, confirm: bool) -> Value {
+    if let Some(g) = gate("hyperv_snapshot_create", confirm) {
+        return g;
+    }
+    hyperv_snapshot_run("hyperv_snapshot_create", "create", vm, snap).await
+}
+
+pub async fn hyperv_snapshot_restore(vm: &str, snap: &str, confirm: bool) -> Value {
+    if let Some(g) = gate("hyperv_snapshot_restore", confirm) {
+        return g;
+    }
+    hyperv_snapshot_run("hyperv_snapshot_restore", "restore", vm, snap).await
+}
+
+pub async fn hyperv_snapshot_delete(vm: &str, snap: &str, confirm: bool) -> Value {
+    if let Some(g) = gate("hyperv_snapshot_delete", confirm) {
+        return g;
+    }
+    hyperv_snapshot_run("hyperv_snapshot_delete", "delete", vm, snap).await
 }
 
 fn parse_vbox_vm_lines(text: &str) -> Vec<(String, String)> {
@@ -836,6 +1264,180 @@ mod tests {
             assert!(reason.contains("--yes"));
         } else {
             assert!(v.get("tool").is_some());
+        }
+    }
+
+    fn sv(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn guest_ip_parses_value_line() {
+        assert_eq!(
+            parse_guest_ip("Value: 10.0.2.15\n"),
+            Some("10.0.2.15".to_string())
+        );
+        assert_eq!(parse_guest_ip("No value set!\n"), None);
+        assert_eq!(parse_guest_ip("Value: not-an-ip"), None);
+    }
+
+    #[test]
+    fn natpf_rule_binds_loopback_and_rejects_bad_input() {
+        assert_eq!(
+            natpf_rule("ssh", "tcp", 2222, 22).ok(),
+            Some("ssh,tcp,127.0.0.1,2222,,22".to_string())
+        );
+        assert!(natpf_rule("ssh", "icmp", 2222, 22).is_err());
+        assert!(natpf_rule("ssh", "tcp", 80, 22).is_err());
+        assert!(natpf_rule("a,b", "tcp", 2222, 22).is_err());
+        assert!(natpf_rule("ssh", "tcp", 2222, 0).is_err());
+    }
+
+    #[test]
+    fn portforward_args_use_controlvm_when_running_and_modifyvm_when_off() {
+        let rule = "ssh,tcp,127.0.0.1,2222,,22";
+        assert_eq!(
+            portforward_args("v", true, "add", rule),
+            sv(&["controlvm", "v", "natpf1", rule])
+        );
+        assert_eq!(
+            portforward_args("v", false, "add", rule),
+            sv(&["modifyvm", "v", "--natpf1", rule])
+        );
+        assert_eq!(
+            portforward_args("v", true, "remove", "ssh"),
+            sv(&["controlvm", "v", "natpf1", "delete", "ssh"])
+        );
+        assert_eq!(
+            portforward_args("v", false, "remove", "ssh"),
+            sv(&["modifyvm", "v", "--natpf1", "delete", "ssh"])
+        );
+    }
+
+    #[test]
+    fn clone_args_full_and_linked() {
+        assert_eq!(
+            clone_args("src", "dst", None, false).ok(),
+            Some(sv(&[
+                "clonevm",
+                "src",
+                "--name",
+                "dst",
+                "--register",
+                "--mode",
+                "machine"
+            ]))
+        );
+        assert_eq!(
+            clone_args("src", "dst", Some("clean"), true).ok(),
+            Some(sv(&[
+                "clonevm",
+                "src",
+                "--name",
+                "dst",
+                "--register",
+                "--mode",
+                "machine",
+                "--snapshot",
+                "clean",
+                "--options",
+                "link"
+            ]))
+        );
+        assert!(clone_args("src", "dst", None, true).is_err());
+        assert!(clone_args("src", "src", None, false).is_err());
+        assert!(clone_args("src", "a;b", None, false).is_err());
+    }
+
+    #[test]
+    fn vm_state_and_cfg_dir_parse_machine_readable_info() {
+        let info = "name=\"w\"\nVMState=\"running\"\nCfgFile=\"C:\\\\VMs\\\\w\\\\w.vbox\"\n";
+        assert!(parse_vm_running(info));
+        assert!(!parse_vm_running("VMState=\"poweroff\"\n"));
+        assert_eq!(parse_cfg_dir(info), Some("C:\\VMs\\w".to_string()));
+        assert_eq!(parse_cfg_dir("name=\"w\"\n"), None);
+    }
+
+    #[test]
+    fn spawn_failure_is_distinguished_from_real_vbox_errors() {
+        assert!(is_spawn_failure("spawn VBoxManage: program not found"));
+        assert!(is_spawn_failure(
+            "spawn C:\\x\\VBoxManage.exe: access denied"
+        ));
+        assert!(!is_spawn_failure("exit 1: VERR_ALREADY_EXISTS"));
+        assert!(!is_spawn_failure(""));
+    }
+
+    #[test]
+    fn configure_steps_for_win11_guest() {
+        let steps =
+            configure_steps("w", Some(4), true, true, Some((r"C:\VMs\w", 80))).unwrap_or_default();
+        assert_eq!(
+            steps[0],
+            sv(&[
+                "modifyvm",
+                "w",
+                "--cpus",
+                "4",
+                "--firmware",
+                "efi",
+                "--tpm-type",
+                "2.0"
+            ])
+        );
+        assert_eq!(steps[1][0], "createmedium");
+        assert!(steps[1].contains(&"81920".to_string()));
+        assert_eq!(steps[2][0], "storagectl");
+        assert_eq!(steps[3][0], "storageattach");
+        assert_eq!(steps.len(), 4);
+    }
+
+    #[test]
+    fn configure_rejects_out_of_range_and_empty() {
+        assert!(configure_steps("w", Some(0), false, false, None).is_err());
+        assert!(configure_steps("w", Some(65), false, false, None).is_err());
+        assert!(configure_steps("w", None, false, false, Some((r"C:\VMs\w", 0))).is_err());
+        assert!(configure_steps("w", None, false, false, Some((r"C:\VMs\w", 5000))).is_err());
+        assert!(configure_steps("w", None, false, false, None).is_err());
+    }
+
+    #[test]
+    fn hyperv_snapshot_scripts_quote_names_and_reject_bad_input() {
+        assert_eq!(
+            hyperv_snapshot_script("create", "v", "s").ok(),
+            Some("Checkpoint-VM -Name 'v' -SnapshotName 's'".to_string())
+        );
+        assert_eq!(
+            hyperv_snapshot_script("restore", "v", "s").ok(),
+            Some("Restore-VMSnapshot -VMName 'v' -Name 's' -Confirm:$false".to_string())
+        );
+        assert_eq!(
+            hyperv_snapshot_script("delete", "v", "s").ok(),
+            Some("Remove-VMSnapshot -VMName 'v' -Name 's' -Confirm:$false".to_string())
+        );
+        assert!(hyperv_snapshot_script("list", "v", "")
+            .unwrap_or_default()
+            .starts_with("Get-VMSnapshot -VMName 'v'"));
+        assert!(hyperv_snapshot_script("explode", "v", "s").is_err());
+        assert!(hyperv_snapshot_script("create", "v'; x", "s").is_err());
+    }
+
+    #[tokio::test]
+    async fn new_mutating_verbs_refuse_without_confirm() {
+        if mutate_allowed() {
+            return;
+        }
+        let results = vec![
+            vm_clone("a", "b", None, false, false).await,
+            vm_portforward("a", "add", "ssh", "tcp", 2222, 22, false).await,
+            vm_configure("a", Some(2), false, false, None, false).await,
+            hyperv_snapshot_create("a", "s", false).await,
+            hyperv_snapshot_restore("a", "s", false).await,
+            hyperv_snapshot_delete("a", "s", false).await,
+        ];
+        for v in results {
+            let reason = v.get("reason").and_then(|r| r.as_str()).unwrap_or("");
+            assert!(reason.contains("--yes"), "ungated verb: {v}");
         }
     }
 

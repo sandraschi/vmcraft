@@ -1,5 +1,13 @@
 # Changelog - vmcraft
 
+## [2026-12-13] Unreleased - Provisioning gap verbs (clone, IP, port-forward, configure, Hyper-V checkpoints)
+- **New command-bus verbs** (reachable over CLI `run --cmd` and MCP `vmcraft.run`; listed by `commands --json`): `vm.clone` (full or linked, optional source snapshot), `vm.ip` (guest IPv4 via Guest Additions), `vm.portforward` (NAT add/remove, binds 127.0.0.1, refuses host ports below 1024), `vm.configure` (cpus, EFI, TPM 2.0, new disk next to the VM settings file), `hyperv.snapshot.list|create|restore|delete` (Hyper-V checkpoints via PowerShell).
+- All new mutating verbs require `confirm` / `--yes` / `VMCRAFT_ALLOW_MUTATE=1`, like the existing ones.
+- **Fix**: `run_vbox` retried a failed VBoxManage command on the next candidate path and kept only the last error, so real failures (for example a clone onto an existing name) were reported as `spawn VBoxManage: program not found`, and a mutating command could run twice. It now moves to the next candidate only when the process cannot be spawned and returns a real VBoxManage error as is.
+- Raised `recursion_limit` to 512 in `vmcraft-core` because the command catalog `json!` literal outgrew the default.
+- Verified live on VirtualBox 7.2.22 with throwaway `vmcraft-gaptest*` VMs (create, configure, clone, port-forward add/remove, IP error path, delete); existing VMs untouched. Hyper-V checkpoint verbs are covered by unit tests and the confirm gate only, since the sole Hyper-V VM here is a Linux Podman machine.
+- Not done: Hyper-V guest exec (PowerShell Direct) and named MCP tool aliases for the new verbs.
+
 ## [2026-12-04] v0.2.0 - ISO Library & Fetcher, Live VM State, Modular UI & 60 Tests
 - **ISO Library & Fetcher**: Added `crates/vmcraft-core/src/iso.rs` (Linux/UEFI/Fido catalog, HTTPS download, SHA-256 verification, VM optical attach), 5 CLI/MCP tools (`vmcraft.iso_*`), and the `ISOs` tab (`iso_ui.rs`).
 - **Live VM State & Dashboard**: `vm_list` queries `VBoxManage list runningvms` for live `running`/`off` state; added 4 Dashboard KPI cards, VM search/filter chips, `Recent Activity` feed, in-GUI Guest Runner & Clean-Room Linux Craft Test card, and theme-aware Dark/Light `Palette`.

@@ -50,6 +50,9 @@ Installs the Windows app and the CLI (Start Menu shortcut, CLI on the user PATH)
 | VirtualBox 7+ lifecycle (`vm_list`, `vm_info`, `vm_create`, `vm_start`, `vm_stop`, `vm_delete`) | Implemented | Shells out to `VBoxManage`; mutating ops gated behind `--yes` / `VMCRAFT_ALLOW_MUTATE=1`. |
 | Snapshots, Host-Only Networks, `.vdi` Disks, Framebuffer Screenshots | Implemented | `snapshot_*`, `network_*`, `disk_*`, `vm_shot` with in-app PNG preview. |
 | Hyper-V discovery & start/stop (`hyperv_list`, `hyperv_start`, `hyperv_stop`) | Implemented | Windows-only via PowerShell CIM; returns `status: down` when absent. |
+| Provisioning verbs (`vm.clone`, `vm.ip`, `vm.portforward`, `vm.configure`) | Implemented | VirtualBox only; via `run --cmd` / `vmcraft.run`. Port-forward binds 127.0.0.1 and refuses host ports below 1024. Mutating verbs gated like the rest. |
+| Hyper-V checkpoints (`hyperv.snapshot.list` / `.create` / `.restore` / `.delete`) | Implemented, unit tested | PowerShell checkpoint cmdlets; not yet exercised against a live Windows guest. |
+| Hyper-V guest exec (PowerShell Direct) | Not implemented | Planned; needs a Windows Hyper-V guest to test against. |
 | ArtCraft Command Bus (`commands_catalog`, `describe_command`, `parse_command`, `dispatch`) | Implemented | 37 cataloged operations shared across L1/L2/L3. |
 | Linux, UEFI Shell & External-Fido Windows ISO Library (`iso_catalog`, `iso_list`, `iso_verify`, `iso_fetch`, `iso_attach`) | Implemented | Curated Linux + UEFI Shell HTTPS streaming fetcher with SHA-256 sidecars, VirtualBox optical attach, and optional external `Fido.ps1` Windows URL resolver with 20h cache (GPLv3 code never bundled). |
 | Ephemeral Sandbox (`sandbox_run`) | Implemented | 30s timeout local subprocess runner for `python` / `powershell` / `pwsh`. |

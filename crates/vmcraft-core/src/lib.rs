@@ -1,6 +1,9 @@
 //! L1 VM workstation core: VBoxManage + Hyper-V + sandbox over one Command bus.
 //! No panics, no unwraps: every failure is a `down`/`error` JSON value.
 
+// The command catalog is one large `json!` literal; raise the macro recursion limit.
+#![recursion_limit = "512"]
+
 pub mod bridge;
 pub mod creds;
 pub mod error;
@@ -36,6 +39,14 @@ pub const CMD_SANDBOX_RUN: &str = "vmcraft.sandbox_run";
 pub const CMD_HYPERV_LIST: &str = "vmcraft.hyperv_list";
 pub const CMD_HYPERV_START: &str = "vmcraft.hyperv_start";
 pub const CMD_HYPERV_STOP: &str = "vmcraft.hyperv_stop";
+pub const CMD_VM_CLONE: &str = "vmcraft.vm_clone";
+pub const CMD_VM_IP: &str = "vmcraft.vm_ip";
+pub const CMD_VM_PORTFORWARD: &str = "vmcraft.vm_portforward";
+pub const CMD_VM_CONFIGURE: &str = "vmcraft.vm_configure";
+pub const CMD_HYPERV_SNAPSHOT_LIST: &str = "vmcraft.hyperv_snapshot_list";
+pub const CMD_HYPERV_SNAPSHOT_CREATE: &str = "vmcraft.hyperv_snapshot_create";
+pub const CMD_HYPERV_SNAPSHOT_RESTORE: &str = "vmcraft.hyperv_snapshot_restore";
+pub const CMD_HYPERV_SNAPSHOT_DELETE: &str = "vmcraft.hyperv_snapshot_delete";
 pub const CMD_AIRGAP_SET: &str = "vmcraft.airgap_set";
 pub const CMD_GUEST_EXEC: &str = "vmcraft.guest_exec";
 pub const CMD_GUEST_COPYTO: &str = "vmcraft.guest_copyto";
@@ -117,6 +128,51 @@ pub enum Command {
     VmShot {
         vm: String,
         out: String,
+    },
+    VmClone {
+        vm: String,
+        new_name: String,
+        snapshot: Option<String>,
+        linked: bool,
+        confirm: bool,
+    },
+    VmIp {
+        vm: String,
+    },
+    VmPortforward {
+        vm: String,
+        action: String,
+        name: String,
+        proto: String,
+        host_port: u16,
+        guest_port: u16,
+        confirm: bool,
+    },
+    VmConfigure {
+        vm: String,
+        cpus: Option<u32>,
+        efi: bool,
+        tpm2: bool,
+        disk_gb: Option<u32>,
+        confirm: bool,
+    },
+    HypervSnapshotList {
+        vm: String,
+    },
+    HypervSnapshotCreate {
+        vm: String,
+        snap: String,
+        confirm: bool,
+    },
+    HypervSnapshotRestore {
+        vm: String,
+        snap: String,
+        confirm: bool,
+    },
+    HypervSnapshotDelete {
+        vm: String,
+        snap: String,
+        confirm: bool,
     },
     HostInfo,
     SandboxRun {
@@ -267,6 +323,41 @@ pub async fn dispatch(cmd: Command) -> Value {
             confirm,
         } => vm::disk_create(&path, size_gb, confirm).await,
         Command::VmShot { vm, out } => vm::vm_shot(&vm, &out).await,
+        Command::VmClone {
+            vm,
+            new_name,
+            snapshot,
+            linked,
+            confirm,
+        } => vm::vm_clone(&vm, &new_name, snapshot.as_deref(), linked, confirm).await,
+        Command::VmIp { vm } => vm::vm_ip(&vm).await,
+        Command::VmPortforward {
+            vm,
+            action,
+            name,
+            proto,
+            host_port,
+            guest_port,
+            confirm,
+        } => vm::vm_portforward(&vm, &action, &name, &proto, host_port, guest_port, confirm).await,
+        Command::VmConfigure {
+            vm,
+            cpus,
+            efi,
+            tpm2,
+            disk_gb,
+            confirm,
+        } => vm::vm_configure(&vm, cpus, efi, tpm2, disk_gb, confirm).await,
+        Command::HypervSnapshotList { vm } => vm::hyperv_snapshot_list(&vm).await,
+        Command::HypervSnapshotCreate { vm, snap, confirm } => {
+            vm::hyperv_snapshot_create(&vm, &snap, confirm).await
+        }
+        Command::HypervSnapshotRestore { vm, snap, confirm } => {
+            vm::hyperv_snapshot_restore(&vm, &snap, confirm).await
+        }
+        Command::HypervSnapshotDelete { vm, snap, confirm } => {
+            vm::hyperv_snapshot_delete(&vm, &snap, confirm).await
+        }
         Command::HostInfo => vm::host_info().await,
         Command::SandboxRun { lang, code } => vm::sandbox_run(&lang, &code).await,
         Command::HypervList => vm::hyperv_list().await,
@@ -578,6 +669,91 @@ pub fn commands_catalog() -> Value {
             }
         },
         {
+            "id": "vm.clone",
+            "label": "Clone Virtual Machine",
+            "description": "Clone a VirtualBox VM (full copy, or linked from a snapshot); the source is never modified",
+            "params": {
+                "vm": "string (source)",
+                "new_name": "string",
+                "snapshot": "string (optional)",
+                "linked": "boolean (default: false; needs snapshot)",
+                "confirm": "boolean (default: false)"
+            }
+        },
+        {
+            "id": "vm.ip",
+            "label": "Guest IP Address",
+            "description": "Read the guest IPv4 reported by Guest Additions (NAT guests report an internal address; use vm.portforward)",
+            "params": {
+                "vm": "string"
+            }
+        },
+        {
+            "id": "vm.portforward",
+            "label": "NAT Port Forward",
+            "description": "Add or remove a NAT port forward bound to host loopback only (host ports 1024..65535)",
+            "params": {
+                "vm": "string",
+                "action": "string (add|remove)",
+                "name": "string (rule name)",
+                "proto": "string (tcp|udp, default: tcp)",
+                "host_port": "number (add only)",
+                "guest_port": "number (add only)",
+                "confirm": "boolean (default: false)"
+            }
+        },
+        {
+            "id": "vm.configure",
+            "label": "Configure Virtual Machine",
+            "description": "Set CPUs, EFI firmware, TPM 2.0 and create and attach a new system disk on a powered-off VM (Windows 11 ready)",
+            "params": {
+                "vm": "string",
+                "cpus": "number (optional, 1..64)",
+                "efi": "boolean (default: false)",
+                "tpm2": "boolean (default: false)",
+                "disk_gb": "number (optional, 1..2048)",
+                "confirm": "boolean (default: false)"
+            }
+        },
+        {
+            "id": "hyperv.snapshot.list",
+            "label": "List Hyper-V Checkpoints",
+            "description": "List checkpoints of a Hyper-V virtual machine",
+            "params": {
+                "vm": "string"
+            }
+        },
+        {
+            "id": "hyperv.snapshot.create",
+            "label": "Create Hyper-V Checkpoint",
+            "description": "Create a named checkpoint of a Hyper-V virtual machine",
+            "params": {
+                "vm": "string",
+                "snap": "string",
+                "confirm": "boolean (default: false)"
+            }
+        },
+        {
+            "id": "hyperv.snapshot.restore",
+            "label": "Restore Hyper-V Checkpoint",
+            "description": "Revert a Hyper-V virtual machine to a named checkpoint",
+            "params": {
+                "vm": "string",
+                "snap": "string",
+                "confirm": "boolean (default: false)"
+            }
+        },
+        {
+            "id": "hyperv.snapshot.delete",
+            "label": "Delete Hyper-V Checkpoint",
+            "description": "Delete a named checkpoint of a Hyper-V virtual machine",
+            "params": {
+                "vm": "string",
+                "snap": "string",
+                "confirm": "boolean (default: false)"
+            }
+        },
+        {
             "id": "hyperv.list",
             "label": "List Hyper-V Virtual Machines",
             "description": "Query native Windows Hyper-V virtual machines and current states",
@@ -777,6 +953,33 @@ pub fn describe_command(cmd_id: &str) -> Option<Value> {
                 .unwrap_or(false)
         })
         .cloned()
+}
+
+fn pstr(params: &Value, key: &str) -> String {
+    params
+        .get(key)
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+fn pbool(params: &Value, key: &str) -> bool {
+    params.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+fn pu32(params: &Value, key: &str) -> Option<u32> {
+    params
+        .get(key)
+        .and_then(|v| v.as_u64())
+        .and_then(|u| u32::try_from(u).ok())
+}
+
+fn pu16(params: &Value, key: &str) -> u16 {
+    params
+        .get(key)
+        .and_then(|v| v.as_u64())
+        .and_then(|u| u16::try_from(u).ok())
+        .unwrap_or(0)
 }
 
 pub fn parse_command(id: &str, params: &Value) -> Result<Command, String> {
@@ -1003,6 +1206,59 @@ pub fn parse_command(id: &str, params: &Value) -> Result<Command, String> {
             Ok(Command::SandboxRun { lang, code })
         }
         "hyperv.list" => Ok(Command::HypervList),
+        "vm.clone" => {
+            let snapshot = Some(pstr(params, "snapshot")).filter(|s| !s.is_empty());
+            Ok(Command::VmClone {
+                vm: pstr(params, "vm"),
+                new_name: pstr(params, "new_name"),
+                snapshot,
+                linked: pbool(params, "linked"),
+                confirm: pbool(params, "confirm"),
+            })
+        }
+        "vm.ip" => Ok(Command::VmIp {
+            vm: pstr(params, "vm"),
+        }),
+        "vm.portforward" => {
+            let proto = Some(pstr(params, "proto"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "tcp".to_string());
+            Ok(Command::VmPortforward {
+                vm: pstr(params, "vm"),
+                action: pstr(params, "action"),
+                name: pstr(params, "name"),
+                proto,
+                host_port: pu16(params, "host_port"),
+                guest_port: pu16(params, "guest_port"),
+                confirm: pbool(params, "confirm"),
+            })
+        }
+        "vm.configure" => Ok(Command::VmConfigure {
+            vm: pstr(params, "vm"),
+            cpus: pu32(params, "cpus"),
+            efi: pbool(params, "efi"),
+            tpm2: pbool(params, "tpm2"),
+            disk_gb: pu32(params, "disk_gb"),
+            confirm: pbool(params, "confirm"),
+        }),
+        "hyperv.snapshot.list" => Ok(Command::HypervSnapshotList {
+            vm: pstr(params, "vm"),
+        }),
+        "hyperv.snapshot.create" => Ok(Command::HypervSnapshotCreate {
+            vm: pstr(params, "vm"),
+            snap: pstr(params, "snap"),
+            confirm: pbool(params, "confirm"),
+        }),
+        "hyperv.snapshot.restore" => Ok(Command::HypervSnapshotRestore {
+            vm: pstr(params, "vm"),
+            snap: pstr(params, "snap"),
+            confirm: pbool(params, "confirm"),
+        }),
+        "hyperv.snapshot.delete" => Ok(Command::HypervSnapshotDelete {
+            vm: pstr(params, "vm"),
+            snap: pstr(params, "snap"),
+            confirm: pbool(params, "confirm"),
+        }),
         "hyperv.start" => {
             let vm = params
                 .get("vm")
@@ -1471,6 +1727,88 @@ mod tests {
             ),
             Ok(Command::SnapshotRestore { confirm: true, .. })
         ));
+    }
+
+    #[test]
+    fn parse_command_roundtrips_gap_verbs() {
+        assert!(matches!(
+            parse_command(
+                "vm.clone",
+                &json!({"vm": "a", "new_name": "b", "snapshot": "clean", "linked": true, "confirm": true})
+            ),
+            Ok(Command::VmClone {
+                linked: true,
+                confirm: true,
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse_command("vm.ip", &json!({"vm": "a"})),
+            Ok(Command::VmIp { .. })
+        ));
+        assert!(matches!(
+            parse_command(
+                "vm.portforward",
+                &json!({"vm": "a", "action": "add", "name": "ssh", "proto": "tcp",
+                    "host_port": 2222, "guest_port": 22, "confirm": true})
+            ),
+            Ok(Command::VmPortforward {
+                host_port: 2222,
+                guest_port: 22,
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse_command(
+                "vm.configure",
+                &json!({"vm": "a", "cpus": 4, "efi": true, "tpm2": true, "disk_gb": 80, "confirm": true})
+            ),
+            Ok(Command::VmConfigure {
+                efi: true,
+                tpm2: true,
+                cpus: Some(4),
+                disk_gb: Some(80),
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse_command("hyperv.snapshot_list", &json!({"vm": "a"})),
+            Ok(Command::HypervSnapshotList { .. })
+        ));
+        assert!(matches!(
+            parse_command(
+                "hyperv.snapshot.create",
+                &json!({"vm": "a", "snap": "s", "confirm": true})
+            ),
+            Ok(Command::HypervSnapshotCreate { confirm: true, .. })
+        ));
+        assert!(matches!(
+            parse_command(
+                "vmcraft.hyperv_snapshot_restore",
+                &json!({"vm": "a", "snap": "s"})
+            ),
+            Ok(Command::HypervSnapshotRestore { confirm: false, .. })
+        ));
+        assert!(matches!(
+            parse_command("hyperv.snapshot.delete", &json!({"vm": "a", "snap": "s"})),
+            Ok(Command::HypervSnapshotDelete { .. })
+        ));
+    }
+
+    #[test]
+    fn catalog_lists_every_gap_verb() {
+        for id in [
+            "vm.clone",
+            "vm.ip",
+            "vm.portforward",
+            "vm.configure",
+            "hyperv.snapshot.list",
+            "hyperv.snapshot.create",
+            "hyperv.snapshot.restore",
+            "hyperv.snapshot.delete",
+        ] {
+            assert!(describe_command(id).is_some(), "missing catalog entry {id}");
+        }
     }
 
     #[test]
