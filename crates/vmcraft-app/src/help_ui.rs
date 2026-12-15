@@ -10,6 +10,7 @@ pub enum HelpTab {
     Usage,
     Tips,
     Safety,
+    BundledSkills,
     Planned,
     OtherCrafts,
 }
@@ -22,6 +23,7 @@ impl HelpTab {
             HelpTab::Usage => "Usage (GUI, CLI & MCP)",
             HelpTab::Tips => "Tips & Tricks",
             HelpTab::Safety => "Pitfalls & Safety",
+            HelpTab::BundledSkills => "Bundled Skills",
             HelpTab::Planned => "Planned Extensions",
             HelpTab::OtherCrafts => "Other Crafts",
         }
@@ -87,6 +89,7 @@ pub fn render_help_page(ui: &mut egui::Ui, active_tab: &mut HelpTab, colors: &He
             HelpTab::Usage,
             HelpTab::Tips,
             HelpTab::Safety,
+            HelpTab::BundledSkills,
             HelpTab::Planned,
             HelpTab::OtherCrafts,
         ] {
@@ -191,6 +194,30 @@ pub fn render_help_page(ui: &mut egui::Ui, active_tab: &mut HelpTab, colors: &He
                     bullet(ui, colors, "HTTPS-Only ISO Downloads", "iso.fetch rejects http://, file://, and path-traversal filenames; partial transfers stay in .part files until complete.");
                     bullet(ui, colors, "Zero-Unwrap Containment", "unwrap_used, expect_used, panic, todo, and unimplemented are denied workspace-wide; absent hypervisors return structured `status: down` JSON receipts.");
                     bullet(ui, colors, "Guest Additions & WSL2 KVM", "guestcontrol and pipeline_naked_install require VirtualBox Guest Additions inside the guest. Firecracker requires wsl.exe with /dev/kvm and the firecracker binary in WSL2.");
+                });
+            }
+            HelpTab::BundledSkills => {
+                section_card(ui, colors, "Bundled Agent Skills (MCP Resources & CLI)", |ui| {
+                    ui.label(
+                        "vmcraft embeds its agent skills at compile time and exposes them over MCP (resources/list, resources/read, vmcraft_skill_read) and CLI (vmcraft-mcp skills list|show|export).",
+                    );
+                    ui.add_space(6.0);
+                    for sk in vmcraft_core::skills::list_skills() {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(sk.name).strong().color(colors.accent));
+                            ui.label(RichText::new(sk.uri).monospace().small().color(colors.text_muted));
+                            if ui.small_button("Copy SKILL.md").clicked() {
+                                ui.ctx().copy_text(sk.markdown.to_string());
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(sk.markdown)
+                                .monospace()
+                                .small()
+                                .color(colors.text_primary),
+                        );
+                    }
                 });
             }
             HelpTab::Planned => {

@@ -12,6 +12,7 @@ pub mod import;
 pub mod iso;
 pub mod llm;
 pub mod pipeline;
+pub mod skills;
 pub mod vm;
 
 use serde_json::{json, Value};

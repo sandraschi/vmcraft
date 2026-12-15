@@ -81,6 +81,7 @@ pub enum AppMessage {
     },
     LlmDiscovery(DiscoveryReport),
     LlmTestResult(Result<(String, u128), String>),
+    ChatReply(Result<String, String>),
 }
 
 pub struct VmApp {
@@ -90,9 +91,9 @@ pub struct VmApp {
     rx: mpsc::Receiver<AppMessage>,
     pending_tasks: usize,
     pub(crate) page: Page,
-    status: String,
+    pub(crate) status: String,
     host_info: Option<String>,
-    vms: Vec<VmItem>,
+    pub(crate) vms: Vec<VmItem>,
     pub(crate) snapshots: Vec<SnapshotItem>,
     pub(crate) shot_image: Option<egui::ColorImage>,
     pub(crate) shot_texture: Option<egui::TextureHandle>,
@@ -111,9 +112,9 @@ pub struct VmApp {
     pub(crate) shot_out: String,
     pub(crate) sandbox_code: String,
     pub(crate) sandbox_output: String,
-    mutate_confirm: bool,
+    pub(crate) mutate_confirm: bool,
     dark_mode: bool,
-    airgap_active: bool,
+    pub(crate) airgap_active: bool,
     pub(crate) disasm_code: String,
     pub(crate) detonate_keygen: String,
     pub(crate) detonate_target: String,
@@ -161,6 +162,7 @@ pub struct VmApp {
     pub(crate) llm_api_key_input: String,
     pub(crate) llm_discovery: DiscoveryReport,
     pub(crate) llm_status_note: String,
+    pub(crate) chat: crate::chat_ui::ChatDockState,
     last_applied_skin: Option<(SkinId, craft_biz_ui::skins::CardDecorStyle)>,
 }
 
@@ -267,6 +269,7 @@ impl VmApp {
                 ..Default::default()
             },
             llm_status_note: String::new(),
+            chat: crate::chat_ui::ChatDockState::default(),
             last_applied_skin,
         };
 
@@ -363,7 +366,7 @@ impl VmApp {
         });
     }
 
-    fn spawn_task<F, Fut>(&mut self, make: F)
+    pub(crate) fn spawn_task<F, Fut>(&mut self, make: F)
     where
         F: FnOnce(mpsc::Sender<AppMessage>) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
@@ -649,6 +652,28 @@ impl VmApp {
                         self.llm_status_note = format!("Connection failed: {e}");
                     }
                 },
+                AppMessage::ChatReply(res) => {
+                    self.chat.busy = false;
+                    match res {
+                        Ok(reply) => {
+                            if self.llm_settings.save_transcripts {
+                                crate::chat_ui::append_transcript("assistant", &reply);
+                            }
+                            self.chat.entries.push(crate::chat_ui::ChatEntry {
+                                role: "assistant".to_string(),
+                                content: reply,
+                                is_error: false,
+                            });
+                        }
+                        Err(e) => {
+                            self.chat.entries.push(crate::chat_ui::ChatEntry {
+                                role: "error".to_string(),
+                                content: e,
+                                is_error: true,
+                            });
+                        }
+                    }
+                }
             }
         }
     }
@@ -808,6 +833,9 @@ impl eframe::App for VmApp {
             }
             if i.modifiers.ctrl && i.key_pressed(egui::Key::Comma) {
                 self.page = Page::Settings;
+            }
+            if i.modifiers.ctrl && i.key_pressed(egui::Key::J) {
+                self.chat.open = !self.chat.open;
             }
             if i.modifiers.ctrl && i.key_pressed(egui::Key::Num1) {
                 ui.ctx().set_zoom_factor(1.0);
@@ -1013,6 +1041,16 @@ impl eframe::App for VmApp {
                         ui.close();
                     }
                 }
+                ui.separator();
+                if ui
+                    .checkbox(
+                        &mut self.chat.open,
+                        format!("{}\tCtrl+J", t(ChromeKey::Chat, loc)),
+                    )
+                    .changed()
+                {
+                    ui.close();
+                }
             });
             titles.push(r_win.response);
 
@@ -1031,6 +1069,7 @@ impl eframe::App for VmApp {
                     HelpTab::Usage,
                     HelpTab::Tips,
                     HelpTab::Safety,
+                    HelpTab::BundledSkills,
                     HelpTab::Planned,
                     HelpTab::OtherCrafts,
                 ] {
@@ -1073,6 +1112,9 @@ impl eframe::App for VmApp {
         }
 
         let pal = Palette::from_skin(&self.skin_state);
+
+        // In-app Chat right dock (Window -> Chat, Ctrl+J)
+        self.render_chat_dock(ui, pal);
 
         // Page navigation bar (hideable single-click alternative to Window menu)
         if self.show_tab_bar {
@@ -1807,6 +1849,7 @@ mod tests {
             llm_api_key_input: String::new(),
             llm_discovery: DiscoveryReport::default(),
             llm_status_note: String::new(),
+            chat: crate::chat_ui::ChatDockState::default(),
             last_applied_skin: None,
         };
 
@@ -1917,6 +1960,7 @@ mod tests {
             llm_api_key_input: String::new(),
             llm_discovery: DiscoveryReport::default(),
             llm_status_note: String::new(),
+            chat: crate::chat_ui::ChatDockState::default(),
             last_applied_skin: None,
         };
 
@@ -2067,6 +2111,7 @@ mod tests {
             llm_api_key_input: String::new(),
             llm_discovery: DiscoveryReport::default(),
             llm_status_note: String::new(),
+            chat: crate::chat_ui::ChatDockState::default(),
             last_applied_skin: None,
         };
 

@@ -88,8 +88,25 @@ enum Top {
         #[command(subcommand)]
         op: IsoOp,
     },
+    Skills {
+        #[command(subcommand)]
+        op: SkillsOp,
+    },
     Tools,
     Mcp,
+}
+
+#[derive(Subcommand, Debug)]
+enum SkillsOp {
+    List,
+    Show {
+        #[arg(long, default_value = "vmcraft-workflow")]
+        name: String,
+    },
+    Export {
+        #[arg(long)]
+        dest: Option<String>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -565,7 +582,8 @@ fn tools_list() -> Value {
         {"name": "vmcraft.iso_list", "description": "Scan local ISO library directory (~/.vmcraft/isos) (read-only)"},
         {"name": "vmcraft.iso_verify", "description": "Stream SHA-256 verify a local ISO image (read-only)"},
         {"name": "vmcraft.iso_fetch", "description": "Resolve URL or download Linux/UEFI/Fido-Windows ISO (needs --yes / allow for download)"},
-        {"name": "vmcraft.iso_attach", "description": "Attach local ISO to a VirtualBox VM optical drive (needs --yes / allow)"}
+        {"name": "vmcraft.iso_attach", "description": "Attach local ISO to a VirtualBox VM optical drive (needs --yes / allow)"},
+        {"name": "vmcraft_skill_read", "description": "Read a bundled vmcraft agent skill (SKILL.md) by name or URI (read-only)"}
     ]})
 }
 
@@ -760,6 +778,30 @@ async fn call_tool(name: &str, args: &Value) -> Value {
             .await
         }
         "vmcraft.commands" => commands_catalog(),
+        "vmcraft_skill_read" | "vmcraft.skill_read" => {
+            let name = s("name");
+            let query = if name.is_empty() { s("uri") } else { name };
+            let target = if query.is_empty() {
+                "vmcraft-workflow".to_string()
+            } else {
+                query
+            };
+            match vmcraft_core::skills::find_by_name(&target) {
+                Some(sk) => json!({
+                    "tool": "vmcraft_skill_read",
+                    "status": "ok",
+                    "name": sk.name,
+                    "uri": sk.uri,
+                    "description": sk.description,
+                    "markdown": sk.markdown,
+                }),
+                None => json!({
+                    "tool": "vmcraft_skill_read",
+                    "status": "error",
+                    "reason": format!("unknown skill: {target}"),
+                }),
+            }
+        }
         "vmcraft.describe" => {
             let cmd_name = s("cmd");
             match describe_command(&cmd_name) {
@@ -1127,7 +1169,34 @@ async fn run_mcp_stdio() -> Result<(), String> {
             .to_string();
         let resp = match method.as_str() {
             "initialize" => {
-                json!({"jsonrpc": "2.0", "id": id, "result": {"protocolVersion": "2026-07-28", "serverInfo": {"name": "vmcraft-mcp", "version": "0.2.0"}}})
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "protocolVersion": "2026-07-28",
+                        "capabilities": {
+                            "tools": {},
+                            "resources": {}
+                        },
+                        "serverInfo": {"name": "vmcraft-mcp", "version": "0.2.0"}
+                    }
+                })
+            }
+            "resources/list" => {
+                json!({"jsonrpc": "2.0", "id": id, "result": vmcraft_core::skills::mcp_resources_list()})
+            }
+            "resources/read" => {
+                let uri = req
+                    .get("params")
+                    .and_then(|p| p.get("uri"))
+                    .and_then(|u| u.as_str())
+                    .unwrap_or("");
+                match vmcraft_core::skills::mcp_resources_read(uri) {
+                    Ok(res) => json!({"jsonrpc": "2.0", "id": id, "result": res}),
+                    Err((code, msg)) => {
+                        json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": msg}})
+                    }
+                }
             }
             "tools/list" => json!({"jsonrpc": "2.0", "id": id, "result": tools_list()}),
             "tools/call" => {
@@ -1619,6 +1688,46 @@ async fn main() {
             }
         },
         Some(Top::Tools) => print_json(&tools_list()),
+        Some(Top::Skills { op }) => match op {
+            SkillsOp::List => {
+                let items: Vec<Value> = vmcraft_core::skills::list_skills()
+                    .iter()
+                    .map(|s| {
+                        json!({
+                            "name": s.name,
+                            "uri": s.uri,
+                            "description": s.description,
+                            "bytes": s.markdown.len(),
+                        })
+                    })
+                    .collect();
+                print_json(&json!({"status": "ok", "skills": items}));
+            }
+            SkillsOp::Show { name } => match vmcraft_core::skills::find_by_name(&name) {
+                Some(s) => println!("{}", s.markdown),
+                None => print_json(
+                    &json!({"status": "error", "reason": format!("unknown skill: {name}")}),
+                ),
+            },
+            SkillsOp::Export { dest } => {
+                let dir = dest.map(std::path::PathBuf::from).unwrap_or_else(|| {
+                    let home = std::env::var("USERPROFILE")
+                        .or_else(|_| std::env::var("HOME"))
+                        .unwrap_or_else(|_| ".".to_string());
+                    std::path::PathBuf::from(home)
+                        .join(".claude")
+                        .join("skills")
+                });
+                match vmcraft_core::skills::export_skills(&dir) {
+                    Ok(paths) => {
+                        let out: Vec<String> =
+                            paths.iter().map(|p| p.display().to_string()).collect();
+                        print_json(&json!({"status": "ok", "exported": out}));
+                    }
+                    Err(e) => print_json(&json!({"status": "error", "reason": e})),
+                }
+            }
+        },
         Some(Top::Mcp) => {
             if let Err(e) = run_mcp_stdio().await {
                 eprintln!("mcp stdio error: {e}");
@@ -1914,5 +2023,54 @@ mod tests {
             "--yes",
         ])
         .is_ok());
+        assert!(Cli::try_parse_from(["vmcraft-mcp", "skills", "list"]).is_ok());
+        assert!(Cli::try_parse_from([
+            "vmcraft-mcp",
+            "skills",
+            "show",
+            "--name",
+            "vmcraft-workflow"
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from(["vmcraft-mcp", "skills", "export"]).is_ok());
+    }
+
+    #[tokio::test]
+    async fn bundled_skill_tool_references_all_exist_in_catalog() {
+        let catalog = tools_list();
+        let tool_names: std::collections::HashSet<&str> = catalog
+            .get("tools")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|t| t.get("name").and_then(|n| n.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        for sk in vmcraft_core::skills::list_skills() {
+            let mut rest = sk.markdown;
+            while let Some(start) = rest.find('`') {
+                let after = &rest[start + 1..];
+                let Some(end) = after.find('`') else {
+                    break;
+                };
+                let token = &after[..end];
+                if token.starts_with("vmcraft.") || token.starts_with("vmcraft_") {
+                    assert!(
+                        tool_names.contains(token),
+                        "skill {} references unknown tool `{token}`",
+                        sk.name
+                    );
+                }
+                rest = &after[end + 1..];
+            }
+        }
+
+        let read_ok = call_tool("vmcraft_skill_read", &json!({"name": "vmcraft-workflow"})).await;
+        assert_eq!(read_ok.get("status"), Some(&json!("ok")));
+
+        let read_err = call_tool("vmcraft_skill_read", &json!({"name": "nonexistent"})).await;
+        assert_eq!(read_err.get("status"), Some(&json!("error")));
     }
 }
