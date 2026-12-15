@@ -136,6 +136,52 @@ enum VmOp {
         #[arg(long, default_value_t = false)]
         yes: bool,
     },
+    Clone {
+        #[arg(long)]
+        vm: String,
+        #[arg(long)]
+        new_name: String,
+        #[arg(long)]
+        snapshot: Option<String>,
+        #[arg(long, default_value_t = false)]
+        linked: bool,
+        #[arg(long, default_value_t = false)]
+        yes: bool,
+    },
+    Ip {
+        #[arg(long)]
+        vm: String,
+    },
+    Portforward {
+        #[arg(long)]
+        vm: String,
+        #[arg(long, default_value = "add")]
+        action: String,
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value = "tcp")]
+        proto: String,
+        #[arg(long, default_value_t = 0)]
+        host_port: u16,
+        #[arg(long, default_value_t = 0)]
+        guest_port: u16,
+        #[arg(long, default_value_t = false)]
+        yes: bool,
+    },
+    Configure {
+        #[arg(long)]
+        vm: String,
+        #[arg(long)]
+        cpus: Option<u32>,
+        #[arg(long, default_value_t = false)]
+        efi: bool,
+        #[arg(long, default_value_t = false)]
+        tpm2: bool,
+        #[arg(long)]
+        disk_gb: Option<u32>,
+        #[arg(long, default_value_t = false)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -244,6 +290,42 @@ enum HypervOp {
         vm: String,
         #[arg(long, default_value_t = false)]
         force: bool,
+        #[arg(long, default_value_t = false)]
+        yes: bool,
+    },
+    Snapshot {
+        #[command(subcommand)]
+        op: HypervSnapOp,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum HypervSnapOp {
+    List {
+        #[arg(long)]
+        vm: String,
+    },
+    Create {
+        #[arg(long)]
+        vm: String,
+        #[arg(long)]
+        snap: String,
+        #[arg(long, default_value_t = false)]
+        yes: bool,
+    },
+    Restore {
+        #[arg(long)]
+        vm: String,
+        #[arg(long)]
+        snap: String,
+        #[arg(long, default_value_t = false)]
+        yes: bool,
+    },
+    Delete {
+        #[arg(long)]
+        vm: String,
+        #[arg(long)]
+        snap: String,
         #[arg(long, default_value_t = false)]
         yes: bool,
     },
@@ -443,11 +525,19 @@ fn tools_list() -> Value {
         {"name": "vmcraft_disk_list", "description": "List virtual disks (read-only)"},
         {"name": "vmcraft_disk_create", "description": "Create .vdi (needs --yes / allow)"},
         {"name": "vmcraft_vm_shot", "description": "Screenshot running VM to PNG (read-only, VM must run)"},
+        {"name": "vmcraft.vm_clone", "description": "Clone a VirtualBox VM (full or linked from snapshot; needs --yes / allow)"},
+        {"name": "vmcraft.vm_ip", "description": "Query guest IPv4 address via VirtualBox Guest Additions or Hyper-V KVP (read-only)"},
+        {"name": "vmcraft.vm_portforward", "description": "Add or delete a VirtualBox NAT port-forwarding rule (needs --yes / allow)"},
+        {"name": "vmcraft.vm_configure", "description": "Configure VM vCPUs, EFI, TPM 2.0, or grow primary disk (needs --yes / allow)"},
         {"name": "vmcraft_host_info", "description": "Host info (read-only)"},
         {"name": "vmcraft_sandbox_run", "description": "Ephemeral code run, 30s timeout"},
         {"name": "vmcraft.hyperv_list", "description": "List Hyper-V VMs (read-only)"},
         {"name": "vmcraft.hyperv_start", "description": "Start Hyper-V VM (needs --yes / allow)"},
         {"name": "vmcraft.hyperv_stop", "description": "Stop Hyper-V VM (needs --yes / allow)"},
+        {"name": "vmcraft.hyperv_snapshot_list", "description": "List Hyper-V VM checkpoints (read-only)"},
+        {"name": "vmcraft.hyperv_snapshot_create", "description": "Create Hyper-V VM checkpoint (needs --yes / allow)"},
+        {"name": "vmcraft.hyperv_snapshot_restore", "description": "Restore Hyper-V VM checkpoint (needs --yes / allow)"},
+        {"name": "vmcraft.hyperv_snapshot_delete", "description": "Delete Hyper-V VM checkpoint (needs --yes / allow)"},
         {"name": "vmcraft.airgap_set", "description": "Set airgap network/clipboard block on VM"},
         {"name": "vmcraft.guest_exec", "description": "Execute binary inside isolated guest via Guest Additions"},
         {"name": "vmcraft.guest_copyto", "description": "Copy file from host into guest filesystem"},
@@ -594,6 +684,54 @@ async fn call_tool(name: &str, args: &Value) -> Value {
             })
             .await
         }
+        "vmcraft.vm_clone" | "vmcraft_vm_clone" => {
+            dispatch(Command::VmClone {
+                vm: s("vm"),
+                new_name: s("new_name"),
+                snapshot: args
+                    .get("snapshot")
+                    .and_then(|v| v.as_str())
+                    .filter(|v| !v.is_empty())
+                    .map(String::from),
+                linked: b(args, "linked"),
+                confirm: b(args, "confirm") || b(args, "yes"),
+            })
+            .await
+        }
+        "vmcraft.vm_ip" | "vmcraft_vm_ip" => dispatch(Command::VmIp { vm: s("vm") }).await,
+        "vmcraft.vm_portforward" | "vmcraft_vm_portforward" => {
+            let action = s("action");
+            let proto = s("proto");
+            dispatch(Command::VmPortforward {
+                vm: s("vm"),
+                action: if action.is_empty() {
+                    "add".to_string()
+                } else {
+                    action
+                },
+                name: s("name"),
+                proto: if proto.is_empty() {
+                    "tcp".to_string()
+                } else {
+                    proto
+                },
+                host_port: u("host_port").unwrap_or(0) as u16,
+                guest_port: u("guest_port").unwrap_or(0) as u16,
+                confirm: b(args, "confirm") || b(args, "yes"),
+            })
+            .await
+        }
+        "vmcraft.vm_configure" | "vmcraft_vm_configure" => {
+            dispatch(Command::VmConfigure {
+                vm: s("vm"),
+                cpus: u("cpus"),
+                efi: b(args, "efi"),
+                tpm2: b(args, "tpm2"),
+                disk_gb: u("disk_gb"),
+                confirm: b(args, "confirm") || b(args, "yes"),
+            })
+            .await
+        }
         "vmcraft_host_info" | "vmcraft.host_info" | "system_management" => {
             dispatch(Command::HostInfo).await
         }
@@ -634,6 +772,33 @@ async fn call_tool(name: &str, args: &Value) -> Value {
             dispatch(Command::HypervStop {
                 vm: s("vm"),
                 force: b(args, "force"),
+                confirm: b(args, "confirm") || b(args, "yes"),
+            })
+            .await
+        }
+        "vmcraft.hyperv_snapshot_list" | "vmcraft_hyperv_snapshot_list" => {
+            dispatch(Command::HypervSnapshotList { vm: s("vm") }).await
+        }
+        "vmcraft.hyperv_snapshot_create" | "vmcraft_hyperv_snapshot_create" => {
+            dispatch(Command::HypervSnapshotCreate {
+                vm: s("vm"),
+                snap: s("snap"),
+                confirm: b(args, "confirm") || b(args, "yes"),
+            })
+            .await
+        }
+        "vmcraft.hyperv_snapshot_restore" | "vmcraft_hyperv_snapshot_restore" => {
+            dispatch(Command::HypervSnapshotRestore {
+                vm: s("vm"),
+                snap: s("snap"),
+                confirm: b(args, "confirm") || b(args, "yes"),
+            })
+            .await
+        }
+        "vmcraft.hyperv_snapshot_delete" | "vmcraft_hyperv_snapshot_delete" => {
+            dispatch(Command::HypervSnapshotDelete {
+                vm: s("vm"),
+                snap: s("snap"),
                 confirm: b(args, "confirm") || b(args, "yes"),
             })
             .await
@@ -1030,6 +1195,35 @@ async fn main() {
                 })
                 .await,
             ),
+            HypervOp::Snapshot { op } => match op {
+                HypervSnapOp::List { vm } => {
+                    print_json(&dispatch(Command::HypervSnapshotList { vm }).await)
+                }
+                HypervSnapOp::Create { vm, snap, yes } => print_json(
+                    &dispatch(Command::HypervSnapshotCreate {
+                        vm,
+                        snap,
+                        confirm: yes,
+                    })
+                    .await,
+                ),
+                HypervSnapOp::Restore { vm, snap, yes } => print_json(
+                    &dispatch(Command::HypervSnapshotRestore {
+                        vm,
+                        snap,
+                        confirm: yes,
+                    })
+                    .await,
+                ),
+                HypervSnapOp::Delete { vm, snap, yes } => print_json(
+                    &dispatch(Command::HypervSnapshotDelete {
+                        vm,
+                        snap,
+                        confirm: yes,
+                    })
+                    .await,
+                ),
+            },
         },
         Some(Top::Pipeline { op }) => match op {
             PipelineOp::Detonate {
@@ -1244,6 +1438,61 @@ async fn main() {
             VmOp::Delete { vm, yes } => {
                 print_json(&dispatch(Command::VmDelete { vm, confirm: yes }).await)
             }
+            VmOp::Clone {
+                vm,
+                new_name,
+                snapshot,
+                linked,
+                yes,
+            } => print_json(
+                &dispatch(Command::VmClone {
+                    vm,
+                    new_name,
+                    snapshot,
+                    linked,
+                    confirm: yes,
+                })
+                .await,
+            ),
+            VmOp::Ip { vm } => print_json(&dispatch(Command::VmIp { vm }).await),
+            VmOp::Portforward {
+                vm,
+                action,
+                name,
+                proto,
+                host_port,
+                guest_port,
+                yes,
+            } => print_json(
+                &dispatch(Command::VmPortforward {
+                    vm,
+                    action,
+                    name,
+                    proto,
+                    host_port,
+                    guest_port,
+                    confirm: yes,
+                })
+                .await,
+            ),
+            VmOp::Configure {
+                vm,
+                cpus,
+                efi,
+                tpm2,
+                disk_gb,
+                yes,
+            } => print_json(
+                &dispatch(Command::VmConfigure {
+                    vm,
+                    cpus,
+                    efi,
+                    tpm2,
+                    disk_gb,
+                    confirm: yes,
+                })
+                .await,
+            ),
         },
         Some(Top::Snapshot { op }) => match op {
             SnapOp::List { vm, .. } => print_json(&dispatch(Command::SnapshotList { vm }).await),
@@ -1433,5 +1682,147 @@ mod tests {
 
         let desc = call_tool("vmcraft.describe", &json!({"cmd": "does.not.exist"})).await;
         assert_eq!(desc.get("status"), Some(&json!("error")));
+    }
+
+    #[tokio::test]
+    async fn new_vm_and_hyperv_snapshot_tools_are_cataloged_and_routed() {
+        let catalog = tools_list();
+        let names: Vec<&str> = catalog
+            .get("tools")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|t| t.get("name").and_then(|n| n.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        for expected in [
+            "vmcraft.vm_clone",
+            "vmcraft.vm_ip",
+            "vmcraft.vm_portforward",
+            "vmcraft.vm_configure",
+            "vmcraft.hyperv_snapshot_list",
+            "vmcraft.hyperv_snapshot_create",
+            "vmcraft.hyperv_snapshot_restore",
+            "vmcraft.hyperv_snapshot_delete",
+        ] {
+            assert!(
+                names.contains(&expected),
+                "missing tool in catalog: {expected}"
+            );
+        }
+
+        let clone_gated =
+            call_tool("vmcraft.vm_clone", &json!({"vm": "src", "new_name": "dst"})).await;
+        if !vmcraft_core::vm::mutate_allowed() {
+            assert_eq!(clone_gated.get("status"), Some(&json!("error")));
+        }
+
+        let pf_gated = call_tool(
+            "vmcraft.vm_portforward",
+            &json!({"vm": "src", "name": "ssh", "host_port": 2222, "guest_port": 22}),
+        )
+        .await;
+        if !vmcraft_core::vm::mutate_allowed() {
+            assert_eq!(pf_gated.get("status"), Some(&json!("error")));
+        }
+
+        let cfg_gated = call_tool("vmcraft.vm_configure", &json!({"vm": "src", "cpus": 4})).await;
+        if !vmcraft_core::vm::mutate_allowed() {
+            assert_eq!(cfg_gated.get("status"), Some(&json!("error")));
+        }
+
+        let hv_create = call_tool(
+            "vmcraft.hyperv_snapshot_create",
+            &json!({"vm": "src", "snap": "base"}),
+        )
+        .await;
+        if !vmcraft_core::vm::mutate_allowed() {
+            assert_eq!(hv_create.get("status"), Some(&json!("error")));
+        }
+
+        let hv_restore = call_tool(
+            "vmcraft.hyperv_snapshot_restore",
+            &json!({"vm": "src", "snap": "base"}),
+        )
+        .await;
+        if !vmcraft_core::vm::mutate_allowed() {
+            assert_eq!(hv_restore.get("status"), Some(&json!("error")));
+        }
+
+        let hv_del = call_tool(
+            "vmcraft.hyperv_snapshot_delete",
+            &json!({"vm": "src", "snap": "base"}),
+        )
+        .await;
+        if !vmcraft_core::vm::mutate_allowed() {
+            assert_eq!(hv_del.get("status"), Some(&json!("error")));
+        }
+    }
+
+    #[test]
+    fn cli_parses_new_vm_and_hyperv_snapshot_subcommands() {
+        assert!(Cli::try_parse_from([
+            "vmcraft-mcp",
+            "vm",
+            "clone",
+            "--vm",
+            "a",
+            "--new-name",
+            "b",
+            "--linked",
+            "--snapshot",
+            "s1",
+            "--yes",
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from(["vmcraft-mcp", "vm", "ip", "--vm", "a"]).is_ok());
+        assert!(Cli::try_parse_from([
+            "vmcraft-mcp",
+            "vm",
+            "portforward",
+            "--vm",
+            "a",
+            "--name",
+            "ssh",
+            "--host-port",
+            "2222",
+            "--guest-port",
+            "22",
+            "--yes",
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "vmcraft-mcp",
+            "vm",
+            "configure",
+            "--vm",
+            "a",
+            "--cpus",
+            "4",
+            "--efi",
+            "--tpm2",
+            "--disk-gb",
+            "40",
+            "--yes",
+        ])
+        .is_ok());
+        assert!(
+            Cli::try_parse_from(["vmcraft-mcp", "hyperv", "snapshot", "list", "--vm", "hv1"])
+                .is_ok()
+        );
+        assert!(Cli::try_parse_from([
+            "vmcraft-mcp",
+            "hyperv",
+            "snapshot",
+            "create",
+            "--vm",
+            "hv1",
+            "--snap",
+            "s1",
+            "--yes",
+        ])
+        .is_ok());
     }
 }
