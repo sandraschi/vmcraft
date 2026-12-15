@@ -174,6 +174,15 @@ pub enum Command {
         snap: String,
         confirm: bool,
     },
+    HypervGuestExec {
+        vm: String,
+        user: String,
+        pass: String,
+        exe: String,
+        args: Vec<String>,
+        timeout_secs: u64,
+        confirm: bool,
+    },
     HostInfo,
     SandboxRun {
         lang: String,
@@ -358,6 +367,15 @@ pub async fn dispatch(cmd: Command) -> Value {
         Command::HypervSnapshotDelete { vm, snap, confirm } => {
             vm::hyperv_snapshot_delete(&vm, &snap, confirm).await
         }
+        Command::HypervGuestExec {
+            vm,
+            user,
+            pass,
+            exe,
+            args,
+            timeout_secs,
+            confirm,
+        } => vm::hyperv_guest_exec(&vm, &user, &pass, &exe, &args, timeout_secs, confirm).await,
         Command::HostInfo => vm::host_info().await,
         Command::SandboxRun { lang, code } => vm::sandbox_run(&lang, &code).await,
         Command::HypervList => vm::hyperv_list().await,
@@ -750,6 +768,20 @@ pub fn commands_catalog() -> Value {
             "params": {
                 "vm": "string",
                 "snap": "string",
+                "confirm": "boolean (default: false)"
+            }
+        },
+        {
+            "id": "hyperv.exec",
+            "label": "Hyper-V Guest Exec (PowerShell Direct)",
+            "description": "Execute a command inside a running Hyper-V guest via PowerShell Direct",
+            "params": {
+                "vm": "string",
+                "user": "string",
+                "pass": "string",
+                "exe": "string",
+                "args": "array of strings (optional)",
+                "timeout_secs": "integer (default: 60)",
                 "confirm": "boolean (default: false)"
             }
         },
@@ -1259,6 +1291,30 @@ pub fn parse_command(id: &str, params: &Value) -> Result<Command, String> {
             snap: pstr(params, "snap"),
             confirm: pbool(params, "confirm"),
         }),
+        "hyperv.exec" | "hyperv.guest.exec" => {
+            let args = params
+                .get("args")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let timeout_secs = params
+                .get("timeout_secs")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(60);
+            Ok(Command::HypervGuestExec {
+                vm: pstr(params, "vm"),
+                user: pstr(params, "user"),
+                pass: pstr(params, "pass"),
+                exe: pstr(params, "exe"),
+                args,
+                timeout_secs,
+                confirm: pbool(params, "confirm"),
+            })
+        }
         "hyperv.start" => {
             let vm = params
                 .get("vm")
@@ -1793,6 +1849,13 @@ mod tests {
             parse_command("hyperv.snapshot.delete", &json!({"vm": "a", "snap": "s"})),
             Ok(Command::HypervSnapshotDelete { .. })
         ));
+        assert!(matches!(
+            parse_command(
+                "hyperv.exec",
+                &json!({"vm": "a", "user": "u", "pass": "p", "exe": "whoami", "args": ["/all"]})
+            ),
+            Ok(Command::HypervGuestExec { confirm: false, .. })
+        ));
     }
 
     #[test]
@@ -1806,6 +1869,7 @@ mod tests {
             "hyperv.snapshot.create",
             "hyperv.snapshot.restore",
             "hyperv.snapshot.delete",
+            "hyperv.exec",
         ] {
             assert!(describe_command(id).is_some(), "missing catalog entry {id}");
         }

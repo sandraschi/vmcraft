@@ -681,6 +681,95 @@ pub async fn hyperv_snapshot_delete(vm: &str, snap: &str, confirm: bool) -> Valu
     hyperv_snapshot_run("hyperv_snapshot_delete", "delete", vm, snap).await
 }
 
+fn valid_ps_inline(s: &str, max_len: usize) -> bool {
+    let t = s.trim();
+    !t.is_empty() && t.len() <= max_len && !t.chars().any(|c| matches!(c, '\r' | '\n' | '\0'))
+}
+
+pub(crate) fn hyperv_guest_exec_script(
+    vm: &str,
+    user: &str,
+    pass: &str,
+    exe: &str,
+    args: &[String],
+) -> Result<String, String> {
+    if !valid_name(vm, 64) {
+        return Err(format!("vm {NAME_RULE}"));
+    }
+    if !valid_ps_inline(user, 128) {
+        return Err("user must be non-empty, <= 128 chars, single-line".to_string());
+    }
+    if pass.chars().any(|c| matches!(c, '\r' | '\n' | '\0')) {
+        return Err("pass must not contain control newlines or NUL".to_string());
+    }
+    if !valid_ps_inline(exe, 512) {
+        return Err("exe must be non-empty, <= 512 chars, single-line".to_string());
+    }
+    for a in args {
+        if a.chars().any(|c| matches!(c, '\r' | '\n' | '\0')) {
+            return Err("args must not contain newlines or NUL".to_string());
+        }
+    }
+    let q = |raw: &str| raw.replace('\'', "''");
+    let v = q(vm.trim());
+    let u = q(user.trim());
+    let p = q(pass);
+    let e = q(exe.trim());
+    let quoted_args: Vec<String> = args.iter().map(|a| format!("'{}'", q(a))).collect();
+    let invoke = if quoted_args.is_empty() {
+        format!("& '{e}'")
+    } else {
+        format!("& '{e}' {}", quoted_args.join(" "))
+    };
+    Ok(format!(
+        "$sec = ConvertTo-SecureString '{p}' -AsPlainText -Force; \
+         $cred = New-Object System.Management.Automation.PSCredential('{u}', $sec); \
+         Invoke-Command -VMName '{v}' -Credential $cred -ScriptBlock {{ {invoke} }}"
+    ))
+}
+
+/// Execute a command inside a running Hyper-V guest via PowerShell Direct (`Invoke-Command -VMName`).
+pub async fn hyperv_guest_exec(
+    vm: &str,
+    user: &str,
+    pass: &str,
+    exe: &str,
+    args: &[String],
+    timeout_secs: u64,
+    confirm: bool,
+) -> Value {
+    if let Some(g) = gate("hyperv_guest_exec", confirm) {
+        return g;
+    }
+    let script = match hyperv_guest_exec_script(vm, user, pass, exe, args) {
+        Ok(s) => s,
+        Err(e) => return json!({"tool": "hyperv_guest_exec", "status": "error", "reason": e}),
+    };
+    let timeout = timeout_secs.clamp(5, 600);
+    match run_capture(
+        "powershell",
+        &["-NoProfile", "-NonInteractive", "-Command", &script],
+        timeout,
+    )
+    .await
+    {
+        Ok(out) => json!({
+            "tool": "hyperv_guest_exec",
+            "status": "ok",
+            "vm": vm.trim(),
+            "exe": exe.trim(),
+            "output": out.chars().take(4000).collect::<String>(),
+        }),
+        Err(e) => json!({
+            "tool": "hyperv_guest_exec",
+            "status": "error",
+            "vm": vm.trim(),
+            "exe": exe.trim(),
+            "reason": e,
+        }),
+    }
+}
+
 fn parse_vbox_vm_lines(text: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for line in text.lines() {
@@ -1420,6 +1509,45 @@ mod tests {
             .starts_with("Get-VMSnapshot -VMName 'v'"));
         assert!(hyperv_snapshot_script("explode", "v", "s").is_err());
         assert!(hyperv_snapshot_script("create", "v'; x", "s").is_err());
+    }
+
+    #[test]
+    fn hyperv_guest_exec_script_quotes_and_rejects_bad_input() {
+        let s = hyperv_guest_exec_script(
+            "win11-lab",
+            "lab\\admin",
+            "p'ass",
+            "cmd.exe",
+            &["/c".to_string(), "echo o'k".to_string()],
+        )
+        .unwrap_or_default();
+        assert!(s.contains("-VMName 'win11-lab'"));
+        assert!(s.contains("PSCredential('lab\\admin'"));
+        assert!(s.contains("'p''ass'"));
+        assert!(s.contains("& 'cmd.exe' '/c' 'echo o''k'"));
+
+        assert!(hyperv_guest_exec_script("bad;vm", "u", "p", "cmd.exe", &[]).is_err());
+        assert!(hyperv_guest_exec_script("win11-lab", "", "p", "cmd.exe", &[]).is_err());
+        assert!(hyperv_guest_exec_script("win11-lab", "u", "p", "", &[]).is_err());
+        assert!(hyperv_guest_exec_script("win11-lab", "u", "p\nline", "cmd.exe", &[]).is_err());
+        assert!(hyperv_guest_exec_script(
+            "win11-lab",
+            "u",
+            "p",
+            "cmd.exe",
+            &["bad\narg".to_string()],
+        )
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn hyperv_guest_exec_refuses_without_confirm() {
+        if mutate_allowed() {
+            return;
+        }
+        let v = hyperv_guest_exec("win11-lab", "u", "p", "whoami", &[], 30, false).await;
+        let reason = v.get("reason").and_then(|r| r.as_str()).unwrap_or("");
+        assert!(reason.contains("--yes"), "ungated hyperv_guest_exec: {v}");
     }
 
     #[tokio::test]

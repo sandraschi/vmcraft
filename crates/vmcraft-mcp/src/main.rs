@@ -297,6 +297,22 @@ enum HypervOp {
         #[command(subcommand)]
         op: HypervSnapOp,
     },
+    Exec {
+        #[arg(long)]
+        vm: String,
+        #[arg(long)]
+        user: String,
+        #[arg(long, default_value = "")]
+        pass: String,
+        #[arg(long)]
+        exe: String,
+        #[arg(long)]
+        args: Vec<String>,
+        #[arg(long, default_value_t = 60)]
+        timeout: u64,
+        #[arg(long, default_value_t = false)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -538,6 +554,7 @@ fn tools_list() -> Value {
         {"name": "vmcraft.hyperv_snapshot_create", "description": "Create Hyper-V VM checkpoint (needs --yes / allow)"},
         {"name": "vmcraft.hyperv_snapshot_restore", "description": "Restore Hyper-V VM checkpoint (needs --yes / allow)"},
         {"name": "vmcraft.hyperv_snapshot_delete", "description": "Delete Hyper-V VM checkpoint (needs --yes / allow)"},
+        {"name": "vmcraft.hyperv_guest_exec", "description": "Execute command inside running Hyper-V guest via PowerShell Direct (needs --yes / allow)"},
         {"name": "vmcraft.airgap_set", "description": "Set airgap network/clipboard block on VM"},
         {"name": "vmcraft.guest_exec", "description": "Execute binary inside isolated guest via Guest Additions"},
         {"name": "vmcraft.guest_copyto", "description": "Copy file from host into guest filesystem"},
@@ -799,6 +816,32 @@ async fn call_tool(name: &str, args: &Value) -> Value {
             dispatch(Command::HypervSnapshotDelete {
                 vm: s("vm"),
                 snap: s("snap"),
+                confirm: b(args, "confirm") || b(args, "yes"),
+            })
+            .await
+        }
+        "vmcraft.hyperv_guest_exec" | "vmcraft_hyperv_guest_exec" => {
+            let cmd_args: Vec<String> = args
+                .get("args")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let timeout_secs = args
+                .get("timeout_secs")
+                .or_else(|| args.get("timeout"))
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(60);
+            dispatch(Command::HypervGuestExec {
+                vm: s("vm"),
+                user: s("user"),
+                pass: s("pass"),
+                exe: s("exe"),
+                args: cmd_args,
+                timeout_secs,
                 confirm: b(args, "confirm") || b(args, "yes"),
             })
             .await
@@ -1224,6 +1267,26 @@ async fn main() {
                     .await,
                 ),
             },
+            HypervOp::Exec {
+                vm,
+                user,
+                pass,
+                exe,
+                args,
+                timeout,
+                yes,
+            } => print_json(
+                &dispatch(Command::HypervGuestExec {
+                    vm,
+                    user,
+                    pass,
+                    exe,
+                    args,
+                    timeout_secs: timeout,
+                    confirm: yes,
+                })
+                .await,
+            ),
         },
         Some(Top::Pipeline { op }) => match op {
             PipelineOp::Detonate {
@@ -1706,6 +1769,7 @@ mod tests {
             "vmcraft.hyperv_snapshot_create",
             "vmcraft.hyperv_snapshot_restore",
             "vmcraft.hyperv_snapshot_delete",
+            "vmcraft.hyperv_guest_exec",
         ] {
             assert!(
                 names.contains(&expected),
@@ -1758,6 +1822,15 @@ mod tests {
         .await;
         if !vmcraft_core::vm::mutate_allowed() {
             assert_eq!(hv_del.get("status"), Some(&json!("error")));
+        }
+
+        let hv_exec = call_tool(
+            "vmcraft.hyperv_guest_exec",
+            &json!({"vm": "win11", "user": "admin", "pass": "pw", "exe": "whoami"}),
+        )
+        .await;
+        if !vmcraft_core::vm::mutate_allowed() {
+            assert_eq!(hv_exec.get("status"), Some(&json!("error")));
         }
     }
 
@@ -1821,6 +1894,23 @@ mod tests {
             "hv1",
             "--snap",
             "s1",
+            "--yes",
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "vmcraft-mcp",
+            "hyperv",
+            "exec",
+            "--vm",
+            "hv1",
+            "--user",
+            "admin",
+            "--pass",
+            "pw",
+            "--exe",
+            "whoami",
+            "--args",
+            "/all",
             "--yes",
         ])
         .is_ok());
