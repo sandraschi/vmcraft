@@ -7,6 +7,7 @@ mod modals;
 mod pages_infra;
 mod pages_ops;
 mod parsers;
+mod settings_ui;
 mod theme;
 
 fn main() -> eframe::Result<()> {
@@ -16,7 +17,7 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     let viewport = egui::ViewportBuilder::default()
-        .with_title("vmcraft — VM workstation")
+        .with_title("vmcraft - VM workstation")
         .with_inner_size([1180.0, 680.0])
         .with_min_inner_size([720.0, 480.0]);
     let opts = eframe::NativeOptions {
@@ -24,7 +25,7 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     eframe::run_native(
-        "vmcraft — VM workstation",
+        "vmcraft - VM workstation",
         opts,
         Box::new(|cc| Ok(Box::new(app::VmApp::new(cc)))),
     )

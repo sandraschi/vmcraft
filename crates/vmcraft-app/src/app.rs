@@ -1,7 +1,12 @@
 //! Tier-3 L3: workstation pages (VMs, snapshots, network, disks, shot, sandbox, commands bus).
 
+use craft_biz_ui::i18n::{t, AppLocale, ChromeKey, LocaleState};
+use craft_biz_ui::skins::{paint_backdrop, skin_toolbar_controls, SkinId, SkinState};
 use eframe::egui::{self, RichText};
 use std::sync::{mpsc, Arc};
+use vmcraft_core::llm::{
+    chat_with_settings, discover_local_models, ChatMessage, DiscoveryReport, LlmSettings,
+};
 use vmcraft_core::{dispatch, Command};
 
 use crate::help_ui::HelpTab;
@@ -10,9 +15,8 @@ use crate::parsers::{
     parse_vm_info_fields, DiskItem, FirecrackerInstance, NetworkItem, SnapshotItem, VmItem,
 };
 use crate::theme::{
-    apply_theme, card_frame, handle_zoom, render_badge, render_kpi_card, render_provider_pill,
-    render_state_pill, switch_on_hover, theme_toggle_button, Palette, ACCENT_AMBER, ACCENT_CYAN,
-    ACCENT_EMERALD,
+    card_frame, handle_zoom, render_badge, render_kpi_card, render_provider_pill,
+    render_state_pill, switch_on_hover, Palette, ACCENT_AMBER, ACCENT_CYAN, ACCENT_EMERALD,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,6 +39,7 @@ pub(crate) enum Page {
     Swarm,
     Sandbox,
     Commands,
+    Settings,
     Help,
 }
 
@@ -52,6 +57,7 @@ impl Page {
             Page::Swarm => "Swarm",
             Page::Sandbox => "Sandbox",
             Page::Commands => "Commands",
+            Page::Settings => "Settings",
             Page::Help => "Help",
         }
     }
@@ -73,6 +79,8 @@ pub enum AppMessage {
         title: String,
         value: serde_json::Value,
     },
+    LlmDiscovery(DiscoveryReport),
+    LlmTestResult(Result<(String, u128), String>),
 }
 
 pub struct VmApp {
@@ -147,10 +155,23 @@ pub struct VmApp {
     naked_snapshot: String,
     naked_linux: bool,
     iso_state: crate::iso_ui::IsoUiState,
+    pub(crate) skin_state: SkinState,
+    pub(crate) locale_state: LocaleState,
+    pub(crate) llm_settings: LlmSettings,
+    pub(crate) llm_api_key_input: String,
+    pub(crate) llm_discovery: DiscoveryReport,
+    pub(crate) llm_status_note: String,
+    last_applied_skin: Option<(SkinId, craft_biz_ui::skins::CardDecorStyle)>,
 }
 
 impl VmApp {
-    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        craft_biz_ui::theme::install_fonts(&cc.egui_ctx);
+        let skin_state = SkinState::load("vmcraft");
+        skin_state.apply_to_ctx(&cc.egui_ctx);
+        let locale_state = LocaleState::load("vmcraft");
+        let llm_settings = LlmSettings::load("vmcraft");
+        let last_applied_skin = Some((skin_state.skin, skin_state.decor));
         let (tx, rx) = mpsc::channel();
         let built = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -237,11 +258,65 @@ impl VmApp {
             naked_snapshot: "clean-desktop-2026-11-22".to_string(),
             naked_linux: true,
             iso_state: crate::iso_ui::IsoUiState::new(),
+            skin_state,
+            locale_state,
+            llm_settings,
+            llm_api_key_input: String::new(),
+            llm_discovery: DiscoveryReport {
+                note: "Probing local Ollama / LM Studio...".to_string(),
+                ..Default::default()
+            },
+            llm_status_note: String::new(),
+            last_applied_skin,
         };
 
-        // Auto-fetch on startup so VM list and status are ready immediately
+        // Auto-fetch on startup so VM list, status, and local LLM discovery are ready
         app.refresh_all();
+        app.spawn_llm_discovery();
         app
+    }
+
+    pub(crate) fn spawn_llm_discovery(&mut self) {
+        let ollama_base = if self.llm_settings.provider == vmcraft_core::llm::Provider::Ollama
+            && !self.llm_settings.base_url.trim().is_empty()
+        {
+            Some(self.llm_settings.base_url.clone())
+        } else {
+            None
+        };
+        let lms_base = if self.llm_settings.provider == vmcraft_core::llm::Provider::LmStudio
+            && !self.llm_settings.base_url.trim().is_empty()
+        {
+            Some(self.llm_settings.base_url.clone())
+        } else {
+            None
+        };
+        self.spawn_task(move |tx| async move {
+            let report = discover_local_models(ollama_base.as_deref(), lms_base.as_deref()).await;
+            let _ = tx.send(AppMessage::LlmDiscovery(report));
+        });
+    }
+
+    pub(crate) fn spawn_llm_test(&mut self) {
+        let settings = self.llm_settings.clone();
+        let api_key = if self.llm_api_key_input.trim().is_empty() {
+            None
+        } else {
+            Some(self.llm_api_key_input.clone())
+        };
+        self.llm_status_note = "Testing LLM connection...".to_string();
+        self.spawn_task(move |tx| async move {
+            let started = std::time::Instant::now();
+            let res = chat_with_settings(
+                &settings,
+                api_key,
+                vec![ChatMessage::user("Reply with exactly: OK")],
+            )
+            .await
+            .map(|reply| (reply, started.elapsed().as_millis()))
+            .map_err(|e| e.to_string());
+            let _ = tx.send(AppMessage::LlmTestResult(res));
+        });
     }
 
     fn refresh_all(&mut self) {
@@ -556,6 +631,24 @@ impl VmApp {
                         serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
                     self.vm_output = format!("=== {title} ===\n{formatted}");
                 }
+                AppMessage::LlmDiscovery(report) => {
+                    if self.llm_settings.model.trim().is_empty() {
+                        if let Some(first_chat) = report.models.iter().find(|m| !m.is_embedding) {
+                            self.llm_settings.provider = first_chat.provider;
+                            self.llm_settings.model = first_chat.name.clone();
+                        }
+                    }
+                    self.llm_discovery = report;
+                }
+                AppMessage::LlmTestResult(res) => match res {
+                    Ok((reply, ms)) => {
+                        let snippet: String = reply.trim().chars().take(80).collect();
+                        self.llm_status_note = format!("OK ({ms} ms): {snippet}");
+                    }
+                    Err(e) => {
+                        self.llm_status_note = format!("Connection failed: {e}");
+                    }
+                },
             }
         }
     }
@@ -638,7 +731,7 @@ impl VmApp {
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                theme_toggle_button(ui, &mut self.dark_mode);
+                skin_toolbar_controls(ui, &mut self.skin_state);
             });
         });
 
@@ -646,14 +739,14 @@ impl VmApp {
             if self.airgap_active {
                 render_badge(
                     ui,
-                    "✂ HARD AIRGAP ENFORCED — ALL VIRTUAL NICS SEVERED — CLIPBOARD LOCKED",
+                    "HARD AIRGAP ENFORCED - ALL VIRTUAL NICS SEVERED - CLIPBOARD LOCKED",
                     egui::Color32::from_rgb(120, 53, 15),
                     ACCENT_AMBER,
                 );
             } else {
                 render_badge(
                     ui,
-                    "🌐 NETWORK ADAPTERS CONNECTED",
+                    "NETWORK ADAPTERS CONNECTED",
                     egui::Color32::from_rgb(6, 78, 59),
                     ACCENT_EMERALD,
                 );
@@ -672,6 +765,32 @@ impl eframe::App for VmApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.drain();
 
+        let current_skin_key = (self.skin_state.skin, self.skin_state.decor);
+        if self.last_applied_skin != Some(current_skin_key) {
+            self.skin_state.apply_to_ctx(ui.ctx());
+            self.last_applied_skin = Some(current_skin_key);
+        }
+        self.dark_mode = !self.skin_state.skin.is_light();
+
+        let skin_pal = self.skin_state.palette();
+        let t_sec = ui.ctx().input(|i| i.time) as f32;
+        paint_backdrop(
+            ui,
+            &skin_pal,
+            self.skin_state.backdrop,
+            if self.skin_state.animate_backdrop {
+                t_sec
+            } else {
+                0.0
+            },
+            0.0,
+            self.skin_state.backdrop_intensity,
+        );
+        if self.skin_state.animate_backdrop && self.skin_state.backdrop.animated() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(60));
+        }
+
         // Handle Ctrl+MouseWheel zooming and global shortcuts
         handle_zoom(ui.ctx());
         ui.ctx().input(|i| {
@@ -686,6 +805,9 @@ impl eframe::App for VmApp {
             }
             if i.key_pressed(egui::Key::F5) {
                 self.refresh_all();
+            }
+            if i.modifiers.ctrl && i.key_pressed(egui::Key::Comma) {
+                self.page = Page::Settings;
             }
             if i.modifiers.ctrl && i.key_pressed(egui::Key::Num1) {
                 ui.ctx().set_zoom_factor(1.0);
@@ -716,6 +838,7 @@ impl eframe::App for VmApp {
         }
 
         // Standard Craft Menu Bar (Session, Edit, View, Command, Window, Help)
+        let loc = self.locale_state.locale;
         egui::MenuBar::new().ui(ui, |ui| {
             let mut titles = Vec::with_capacity(6);
 
@@ -736,14 +859,17 @@ impl eframe::App for VmApp {
                     ui.close();
                 }
                 ui.separator();
-                if ui.button("Quit\tCtrl+Q").clicked() {
+                if ui
+                    .button(format!("{}\tCtrl+Q", t(ChromeKey::Exit, loc)))
+                    .clicked()
+                {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     ui.close();
                 }
             });
             titles.push(r_session.response);
 
-            let r_edit = ui.menu_button("Edit", |ui| {
+            let r_edit = ui.menu_button(t(ChromeKey::Edit, loc), |ui| {
                 if ui.button("Copy Output").clicked() {
                     ui.ctx().copy_text(self.vm_output.clone());
                     ui.close();
@@ -752,10 +878,18 @@ impl eframe::App for VmApp {
                     self.vm_output.clear();
                     ui.close();
                 }
+                ui.separator();
+                if ui
+                    .button(format!("{}...\tCtrl+,", t(ChromeKey::Settings, loc)))
+                    .clicked()
+                {
+                    self.page = Page::Settings;
+                    ui.close();
+                }
             });
             titles.push(r_edit.response);
 
-            let r_view = ui.menu_button("View", |ui| {
+            let r_view = ui.menu_button(t(ChromeKey::View, loc), |ui| {
                 if ui.button("Zoom In\tCtrl+=").clicked() {
                     let z = (ui.ctx().zoom_factor() * 1.1).clamp(0.6, 2.5);
                     ui.ctx().set_zoom_factor(z);
@@ -766,7 +900,10 @@ impl eframe::App for VmApp {
                     ui.ctx().set_zoom_factor(z);
                     ui.close();
                 }
-                if ui.button("Reset Zoom (100%)\tCtrl+1").clicked() {
+                if ui
+                    .button(format!("{}\tCtrl+1", t(ChromeKey::ResetZoom, loc)))
+                    .clicked()
+                {
                     ui.ctx().set_zoom_factor(1.0);
                     ui.close();
                 }
@@ -777,7 +914,7 @@ impl eframe::App for VmApp {
                 {
                     ui.close();
                 }
-                ui.menu_button("Status Bar", |ui| {
+                ui.menu_button(t(ChromeKey::ShowStatusBar, loc), |ui| {
                     if ui
                         .selectable_label(self.status_bar_pos == StatusBarPos::Bottom, "Bottom")
                         .clicked()
@@ -801,16 +938,34 @@ impl eframe::App for VmApp {
                     }
                 });
                 ui.separator();
-                ui.menu_button("Interface Theme", |ui| {
-                    if ui.selectable_label(self.dark_mode, "Dark").clicked() {
-                        self.dark_mode = true;
-                        apply_theme(ui.ctx(), true);
+                ui.menu_button(t(ChromeKey::InterfaceSkin, loc), |ui| {
+                    for skin in SkinId::ALL {
+                        if ui
+                            .selectable_label(self.skin_state.skin == skin, skin.label())
+                            .clicked()
+                        {
+                            self.skin_state.select(skin);
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    if ui.button("Toggle Daylight / Dark").clicked() {
+                        self.skin_state.toggle_daylight();
                         ui.close();
                     }
-                    if ui.selectable_label(!self.dark_mode, "Light").clicked() {
-                        self.dark_mode = false;
-                        apply_theme(ui.ctx(), false);
-                        ui.close();
+                });
+                ui.menu_button("Language", |ui| {
+                    for l in AppLocale::ALL {
+                        if ui
+                            .selectable_label(
+                                self.locale_state.locale == l,
+                                format!("{} ({})", l.display_name(), l.short_badge()),
+                            )
+                            .clicked()
+                        {
+                            self.locale_state.select(l);
+                            ui.close();
+                        }
                     }
                 });
             });
@@ -837,7 +992,7 @@ impl eframe::App for VmApp {
             });
             titles.push(r_cmd.response);
 
-            let r_win = ui.menu_button("Window", |ui| {
+            let r_win = ui.menu_button(t(ChromeKey::Window, loc), |ui| {
                 for p in [
                     Page::Dashboard,
                     Page::Vms,
@@ -850,6 +1005,7 @@ impl eframe::App for VmApp {
                     Page::Swarm,
                     Page::Sandbox,
                     Page::Commands,
+                    Page::Settings,
                     Page::Help,
                 ] {
                     if ui.selectable_label(self.page == p, p.label()).clicked() {
@@ -860,7 +1016,7 @@ impl eframe::App for VmApp {
             });
             titles.push(r_win.response);
 
-            let r_help = ui.menu_button("Help", |ui| {
+            let r_help = ui.menu_button(t(ChromeKey::Help, loc), |ui| {
                 if ui.button("Command Palette...\tCtrl+K").clicked() {
                     self.show_palette = true;
                     ui.close();
@@ -916,7 +1072,7 @@ impl eframe::App for VmApp {
             });
         }
 
-        let pal = Palette::for_mode(self.dark_mode);
+        let pal = Palette::from_skin(&self.skin_state);
 
         // Page navigation bar (hideable single-click alternative to Window menu)
         if self.show_tab_bar {
@@ -933,6 +1089,7 @@ impl eframe::App for VmApp {
                     Page::Swarm,
                     Page::Sandbox,
                     Page::Commands,
+                    Page::Settings,
                     Page::Help,
                 ] {
                     let is_selected = self.page == p;
@@ -1514,6 +1671,7 @@ impl eframe::App for VmApp {
             Page::Swarm => self.render_swarm_page(ui),
             Page::Sandbox => self.render_sandbox_page(ui),
             Page::Commands => self.render_commands_page(ui, pal),
+            Page::Settings => self.render_settings_page(ui, pal),
             Page::Help => {
                 let colors = crate::help_ui::HelpThemeColors {
                     card_bg: pal.card_bg,
@@ -1550,6 +1708,7 @@ mod tests {
             Page::Swarm,
             Page::Sandbox,
             Page::Commands,
+            Page::Settings,
             Page::Help,
         ];
         for (i, p1) in pages.iter().enumerate() {
@@ -1636,6 +1795,19 @@ mod tests {
             naked_snapshot: "clean-desktop-2026-11-22".to_string(),
             naked_linux: true,
             iso_state: crate::iso_ui::IsoUiState::new(),
+            skin_state: SkinState {
+                app: String::new(),
+                ..Default::default()
+            },
+            locale_state: LocaleState {
+                app: String::new(),
+                ..Default::default()
+            },
+            llm_settings: LlmSettings::default(),
+            llm_api_key_input: String::new(),
+            llm_discovery: DiscoveryReport::default(),
+            llm_status_note: String::new(),
+            last_applied_skin: None,
         };
 
         let sample_json = serde_json::json!({
@@ -1733,6 +1905,19 @@ mod tests {
             naked_snapshot: "clean-desktop-2026-11-22".to_string(),
             naked_linux: true,
             iso_state: crate::iso_ui::IsoUiState::new(),
+            skin_state: SkinState {
+                app: String::new(),
+                ..Default::default()
+            },
+            locale_state: LocaleState {
+                app: String::new(),
+                ..Default::default()
+            },
+            llm_settings: LlmSettings::default(),
+            llm_api_key_input: String::new(),
+            llm_discovery: DiscoveryReport::default(),
+            llm_status_note: String::new(),
+            last_applied_skin: None,
         };
 
         let _ = tx.send(AppMessage::CommandResult {
@@ -1870,6 +2055,19 @@ mod tests {
             naked_snapshot: "clean-desktop-2026-11-22".to_string(),
             naked_linux: true,
             iso_state: crate::iso_ui::IsoUiState::new(),
+            skin_state: SkinState {
+                app: String::new(),
+                ..Default::default()
+            },
+            locale_state: LocaleState {
+                app: String::new(),
+                ..Default::default()
+            },
+            llm_settings: LlmSettings::default(),
+            llm_api_key_input: String::new(),
+            llm_discovery: DiscoveryReport::default(),
+            llm_status_note: String::new(),
+            last_applied_skin: None,
         };
 
         let _ = tx.send(AppMessage::CommandResult {

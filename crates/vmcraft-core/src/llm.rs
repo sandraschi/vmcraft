@@ -11,51 +11,242 @@ use crate::error::DeviceError;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
 pub enum Provider {
+    #[default]
     Ollama,
     LmStudio,
+    Gemini,
     OpenAi,
+    OpenRouter,
+    Groq,
     Anthropic,
     Custom,
 }
 
 impl Provider {
+    pub const ALL: [Self; 8] = [
+        Self::Ollama,
+        Self::LmStudio,
+        Self::Gemini,
+        Self::OpenAi,
+        Self::OpenRouter,
+        Self::Groq,
+        Self::Anthropic,
+        Self::Custom,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Ollama => "ollama",
+            Self::LmStudio => "lmstudio",
+            Self::Gemini => "gemini",
+            Self::OpenAi => "openai",
+            Self::OpenRouter => "openrouter",
+            Self::Groq => "groq",
+            Self::Anthropic => "anthropic",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ollama => "Ollama (local)",
+            Self::LmStudio => "LM Studio (local)",
+            Self::Gemini => "Google Gemini (cloud)",
+            Self::OpenAi => "OpenAI (cloud)",
+            Self::OpenRouter => "OpenRouter (cloud)",
+            Self::Groq => "Groq (cloud)",
+            Self::Anthropic => "Anthropic (cloud)",
+            Self::Custom => "Custom OpenAI-Compat",
+        }
+    }
+
+    pub fn is_cloud(self) -> bool {
+        matches!(
+            self,
+            Self::Gemini | Self::OpenAi | Self::OpenRouter | Self::Groq | Self::Anthropic
+        )
+    }
+
     pub fn parse(raw: &str) -> Result<Self, DeviceError> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "ollama" => Ok(Self::Ollama),
-            "lmstudio" | "lm-studio" | "lm_studio" => Ok(Self::LmStudio),
-            "openai" => Ok(Self::OpenAi),
+            "ollama" | "local" => Ok(Self::Ollama),
+            "lmstudio" | "lm-studio" | "lm_studio" | "lms" => Ok(Self::LmStudio),
+            "gemini" | "google" => Ok(Self::Gemini),
+            "openai" | "gpt" | "cloud" => Ok(Self::OpenAi),
+            "openrouter" => Ok(Self::OpenRouter),
+            "groq" => Ok(Self::Groq),
             "anthropic" | "claude" => Ok(Self::Anthropic),
-            "custom" | "compatible" | "openai-compatible" => Ok(Self::Custom),
+            "custom" | "compatible" | "openai-compatible" | "vllm" | "compat" => Ok(Self::Custom),
             _ => Err(DeviceError::InvalidInput(format!(
-                "unknown LLM provider '{raw}': expected ollama|lmstudio|openai|anthropic|custom"
+                "unknown LLM provider '{raw}': expected ollama|lmstudio|gemini|openai|openrouter|groq|anthropic|custom"
             ))),
         }
     }
 
     pub fn default_base(&self) -> &'static str {
         match self {
-            Self::Ollama => "http://127.0.0.1:11434/v1",
+            Self::Ollama => "http://127.0.0.1:11434",
             Self::LmStudio => "http://127.0.0.1:1234/v1",
+            Self::Gemini => "https://generativelanguage.googleapis.com",
             Self::OpenAi => "https://api.openai.com/v1",
+            Self::OpenRouter => "https://openrouter.ai/api/v1",
+            Self::Groq => "https://api.groq.com/openai/v1",
             Self::Anthropic => "https://api.anthropic.com",
             Self::Custom => "",
         }
     }
 
     pub fn default_model(&self) -> &'static str {
-        // gemma4:12b: blueprint-copy default per the repconv canon — fits the
-        // 24 GB VRAM budget alongside residents with zero scrubbing. Override
-        // per machine via the Chat page model field or LLM_MODEL env.
         match self {
             Self::Ollama => "gemma4:12b",
             Self::LmStudio => "local-model",
+            Self::Gemini => "gemini-2.5-flash",
             Self::OpenAi => "gpt-4o-mini",
+            Self::OpenRouter => "google/gemini-2.5-flash",
+            Self::Groq => "llama-3.3-70b-versatile",
             Self::Anthropic => "claude-sonnet-4-20250514",
             Self::Custom => "",
         }
     }
+
+    pub fn env_key_name(self) -> Option<&'static str> {
+        match self {
+            Self::Gemini => Some("GEMINI_API_KEY"),
+            Self::OpenAi => Some("OPENAI_API_KEY"),
+            Self::OpenRouter => Some("OPENROUTER_API_KEY"),
+            Self::Groq => Some("GROQ_API_KEY"),
+            Self::Anthropic => Some("ANTHROPIC_API_KEY"),
+            Self::Custom => Some("CUSTOM_API_KEY"),
+            Self::Ollama | Self::LmStudio => None,
+        }
+    }
+}
+
+/// Persisted LLM & Chat preferences (`%LOCALAPPDATA%\<app>\llm_settings.json`).
+/// Per CRAFT_SKILLS_AND_CHAT_STANDARD 3.9: `model` starts empty (`""`), never a blind default,
+/// and raw API keys are never persisted to this file.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LlmSettings {
+    #[serde(default)]
+    pub provider: Provider,
+    #[serde(default)]
+    pub base_url: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default = "default_true")]
+    pub tools_enabled: bool,
+    #[serde(default = "default_true")]
+    pub save_transcripts: bool,
+    #[serde(default)]
+    pub user_extra_prompt: String,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for LlmSettings {
+    fn default() -> Self {
+        Self {
+            provider: Provider::Ollama,
+            base_url: String::new(),
+            model: String::new(),
+            tools_enabled: true,
+            save_transcripts: true,
+            user_extra_prompt: String::new(),
+        }
+    }
+}
+
+impl LlmSettings {
+    fn config_path(app: &str) -> std::path::PathBuf {
+        let base = std::env::var("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::path::PathBuf::from("."));
+        base.join(app).join("llm_settings.json")
+    }
+
+    pub fn load(app: &str) -> Self {
+        let path = Self::config_path(app);
+        std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Self>(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, app: &str) -> Result<(), String> {
+        if app.is_empty() {
+            return Ok(());
+        }
+        let path = Self::config_path(app);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("create config dir: {e}"))?;
+        }
+        let text = serde_json::to_string_pretty(self).map_err(|e| format!("serialize: {e}"))?;
+        std::fs::write(&path, text).map_err(|e| format!("write {}: {e}", path.display()))
+    }
+
+    pub fn effective_base(&self) -> String {
+        let trimmed = self.base_url.trim();
+        if !trimmed.is_empty() {
+            return trimmed.trim_end_matches('/').to_string();
+        }
+        if self.provider == Provider::Ollama {
+            if let Some(host) = env_non_empty("OLLAMA_HOST") {
+                return host.trim_end_matches('/').to_string();
+            }
+        }
+        if self.provider == Provider::LmStudio {
+            if let Some(host) = env_non_empty("LM_STUDIO_URL") {
+                return host.trim_end_matches('/').to_string();
+            }
+        }
+        self.provider.default_base().to_string()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DiscoveredModel {
+    pub provider: Provider,
+    pub name: String,
+    pub size_gb: Option<f64>,
+    pub loaded_in_vram: bool,
+    pub is_embedding: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DiscoveryReport {
+    pub ollama_reachable: bool,
+    pub lmstudio_reachable: bool,
+    pub models: Vec<DiscoveredModel>,
+    pub note: String,
+}
+
+pub fn is_embedding_model(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("embed")
+        || lower.contains("bge-")
+        || lower.contains("e5-")
+        || lower.contains("minilm")
+        || lower.contains("rerank")
+}
+
+/// Check presence of standard API key env vars (boolean only, never returns raw key values).
+pub fn env_key_presence() -> Vec<(&'static str, bool)> {
+    [
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENROUTER_API_KEY",
+        "GROQ_API_KEY",
+    ]
+    .into_iter()
+    .map(|k| (k, env_non_empty(k).is_some()))
+    .collect()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -133,19 +324,31 @@ pub fn resolve(
     }
     let api_key = clean(api_key)
         .or_else(|| env_non_empty("LLM_API_KEY"))
-        .or_else(|| {
-            env_non_empty(match kind {
-                Provider::Anthropic => "ANTHROPIC_API_KEY",
-                _ => "OPENAI_API_KEY",
-            })
+        .or_else(|| match kind {
+            Provider::Gemini => {
+                env_non_empty("GEMINI_API_KEY").or_else(|| env_non_empty("GOOGLE_API_KEY"))
+            }
+            Provider::Anthropic => env_non_empty("ANTHROPIC_API_KEY"),
+            Provider::OpenRouter => env_non_empty("OPENROUTER_API_KEY"),
+            Provider::Groq => env_non_empty("GROQ_API_KEY"),
+            Provider::Custom => {
+                env_non_empty("CUSTOM_API_KEY").or_else(|| env_non_empty("OPENAI_API_KEY"))
+            }
+            _ => env_non_empty("OPENAI_API_KEY"),
         });
     if matches!(
         kind,
-        Provider::OpenAi | Provider::Anthropic | Provider::Custom
+        Provider::Gemini
+            | Provider::OpenAi
+            | Provider::OpenRouter
+            | Provider::Groq
+            | Provider::Anthropic
+            | Provider::Custom
     ) && api_key.is_none()
     {
         return Err(DeviceError::Auth(
-            "LLM API key required for cloud providers: --api-key or LLM_API_KEY".to_string(),
+            "LLM API key required for cloud providers: enter key in Settings or set env var"
+                .to_string(),
         ));
     }
     Ok(ResolvedProvider {
@@ -211,6 +414,215 @@ fn anthropic_reply(body: &serde_json::Value) -> Result<String, DeviceError> {
         .ok_or_else(|| DeviceError::Protocol("llm: anthropic response carried no text".to_string()))
 }
 
+fn gemini_body(messages: &[ChatMessage]) -> serde_json::Value {
+    let (system, rest): (Vec<_>, Vec<_>) = messages.iter().partition(|msg| msg.role == "system");
+    let system_text = system
+        .iter()
+        .map(|msg| msg.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let contents: Vec<serde_json::Value> = rest
+        .into_iter()
+        .map(|msg| {
+            let role = if msg.role == "assistant" {
+                "model"
+            } else {
+                "user"
+            };
+            serde_json::json!({
+                "role": role,
+                "parts": [{"text": msg.content}],
+            })
+        })
+        .collect();
+    let mut body = serde_json::json!({ "contents": contents });
+    if !system_text.is_empty() {
+        body["systemInstruction"] = serde_json::json!({
+            "parts": [{"text": system_text}]
+        });
+    }
+    body
+}
+
+fn gemini_reply(body: &serde_json::Value) -> Result<String, DeviceError> {
+    body.get("candidates")
+        .and_then(|c| c.as_array())
+        .and_then(|a| a.first())
+        .and_then(|cand| cand.get("content"))
+        .and_then(|content| content.get("parts"))
+        .and_then(|parts| parts.as_array())
+        .and_then(|arr| {
+            arr.iter()
+                .find_map(|p| p.get("text").and_then(|t| t.as_str()))
+        })
+        .map(|s| s.to_string())
+        .ok_or_else(|| DeviceError::Protocol("llm: gemini response carried no text".to_string()))
+}
+
+fn ollama_chat_body(model: &str, messages: &[ChatMessage]) -> serde_json::Value {
+    serde_json::json!({
+        "model": model,
+        "messages": messages,
+        "stream": false,
+        "think": false,
+        "options": {
+            "num_ctx": 16384
+        }
+    })
+}
+
+fn ollama_chat_reply(body: &serde_json::Value) -> Result<String, DeviceError> {
+    body.get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.to_string())
+        .ok_or_else(|| DeviceError::Protocol("llm: ollama response carried no content".to_string()))
+}
+
+/// Strict chat entry point for the in-app Chat dock and Settings Test Connection.
+/// Refuses empty model (no blind fallback) and uses native endpoints per provider.
+pub async fn chat_with_settings(
+    settings: &LlmSettings,
+    api_key_override: Option<String>,
+    messages: Vec<ChatMessage>,
+) -> Result<String, DeviceError> {
+    if settings.model.trim().is_empty() {
+        return Err(DeviceError::InvalidInput(
+            "No model selected - pick a model in Settings first".to_string(),
+        ));
+    }
+    chat(
+        Some(settings.provider.id().to_string()),
+        Some(settings.effective_base()),
+        Some(settings.model.trim().to_string()),
+        api_key_override,
+        messages,
+    )
+    .await
+}
+
+/// Probe local Ollama (`/api/tags` + `/api/ps`) and LM Studio (`/v1/models`) with short timeouts.
+pub async fn discover_local_models(
+    ollama_base: Option<&str>,
+    lmstudio_base: Option<&str>,
+) -> DiscoveryReport {
+    let mut report = DiscoveryReport::default();
+    let short_client = match reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(4))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            report.note = format!("http client error: {e}");
+            return report;
+        }
+    };
+
+    let ollama_root = ollama_base
+        .map(|s| {
+            s.trim()
+                .trim_end_matches('/')
+                .trim_end_matches("/v1")
+                .to_string()
+        })
+        .filter(|s| !s.is_empty())
+        .or_else(|| env_non_empty("OLLAMA_HOST"))
+        .unwrap_or_else(|| "http://127.0.0.1:11434".to_string());
+
+    let mut loaded: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if let Ok(resp) = short_client
+        .get(format!("{ollama_root}/api/ps"))
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(v) = resp.json::<serde_json::Value>().await {
+                if let Some(arr) = v.get("models").and_then(|m| m.as_array()) {
+                    for m in arr {
+                        if let Some(n) = m.get("name").and_then(|x| x.as_str()) {
+                            loaded.insert(n.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let Ok(resp) = short_client
+        .get(format!("{ollama_root}/api/tags"))
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            report.ollama_reachable = true;
+            if let Ok(v) = resp.json::<serde_json::Value>().await {
+                if let Some(arr) = v.get("models").and_then(|m| m.as_array()) {
+                    for m in arr {
+                        if let Some(name) = m.get("name").and_then(|x| x.as_str()) {
+                            let size_gb = m
+                                .get("size")
+                                .and_then(serde_json::Value::as_u64)
+                                .map(|b| (b as f64) / (1024.0 * 1024.0 * 1024.0));
+                            report.models.push(DiscoveredModel {
+                                provider: Provider::Ollama,
+                                name: name.to_string(),
+                                size_gb,
+                                loaded_in_vram: loaded.contains(name),
+                                is_embedding: is_embedding_model(name),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let lms_root = lmstudio_base
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| env_non_empty("LM_STUDIO_URL"))
+        .unwrap_or_else(|| "http://127.0.0.1:1234/v1".to_string());
+
+    if let Ok(resp) = short_client.get(format!("{lms_root}/models")).send().await {
+        if resp.status().is_success() {
+            report.lmstudio_reachable = true;
+            if let Ok(v) = resp.json::<serde_json::Value>().await {
+                if let Some(arr) = v.get("data").and_then(|m| m.as_array()) {
+                    for m in arr {
+                        if let Some(id) = m.get("id").and_then(|x| x.as_str()) {
+                            report.models.push(DiscoveredModel {
+                                provider: Provider::LmStudio,
+                                name: id.to_string(),
+                                size_gb: None,
+                                loaded_in_vram: false,
+                                is_embedding: is_embedding_model(id),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    report.note = format!(
+        "Ollama: {} | LM Studio: {} | {} model(s) found",
+        if report.ollama_reachable {
+            "online"
+        } else {
+            "offline"
+        },
+        if report.lmstudio_reachable {
+            "online"
+        } else {
+            "offline"
+        },
+        report.models.len()
+    );
+    report
+}
+
 /// One chat turn. Timeouts are generous (local 27B models think slowly).
 pub async fn chat(
     provider: Option<String>,
@@ -226,6 +638,39 @@ pub async fn chat(
     }
     let resolved = resolve(provider, base_url, model, api_key)?;
     let http = http_client()?;
+    if resolved.kind == Provider::Ollama {
+        let root = resolved.base.trim_end_matches("/v1");
+        let resp = with_timeout_secs(
+            "llm.chat",
+            150,
+            http.post(format!("{root}/api/chat"))
+                .header("Content-Type", "application/json")
+                .json(&ollama_chat_body(&resolved.model, &messages))
+                .send(),
+        )
+        .await?
+        .map_err(|e| classify_vendor_error(format!("llm.chat: {e}")))?;
+        return decode("llm.chat", resp, ollama_chat_reply).await;
+    }
+    if resolved.kind == Provider::Gemini {
+        let key = resolved.api_key.clone().unwrap_or_default();
+        let url = format!(
+            "{}/v1beta/models/{}:generateContent",
+            resolved.base, resolved.model
+        );
+        let resp = with_timeout_secs(
+            "llm.chat",
+            150,
+            http.post(url)
+                .header("x-goog-api-key", key)
+                .header("Content-Type", "application/json")
+                .json(&gemini_body(&messages))
+                .send(),
+        )
+        .await?
+        .map_err(|e| classify_vendor_error(format!("llm.chat: {e}")))?;
+        return decode("llm.chat", resp, gemini_reply).await;
+    }
     if resolved.kind == Provider::Anthropic {
         let key = resolved.api_key.clone().unwrap_or_default();
         let resp = with_timeout_secs(
@@ -373,5 +818,51 @@ mod tests {
         if std::env::var("OPENAI_API_KEY").is_err() && std::env::var("LLM_API_KEY").is_err() {
             assert!(matches!(result, Err(DeviceError::Auth(_))));
         }
+    }
+
+    #[test]
+    fn settings_default_has_empty_model() {
+        let s = LlmSettings::default();
+        assert!(s.model.is_empty());
+        assert_eq!(s.provider, Provider::Ollama);
+        assert!(s.tools_enabled);
+        assert!(s.save_transcripts);
+    }
+
+    #[test]
+    fn embedding_model_detection_filters_embedders() {
+        assert!(is_embedding_model("nomic-embed-text:latest"));
+        assert!(is_embedding_model("bge-m3"));
+        assert!(!is_embedding_model("gemma4:12b"));
+        assert!(!is_embedding_model("qwen3:8b"));
+    }
+
+    #[test]
+    fn gemini_and_ollama_shapes_and_extractors() {
+        let g = gemini_body(&[ChatMessage::system("sys"), ChatMessage::user("hi")]);
+        assert_eq!(g["systemInstruction"]["parts"][0]["text"], "sys");
+        assert_eq!(g["contents"][0]["role"], "user");
+        let greply = serde_json::json!({
+            "candidates": [{"content": {"parts": [{"text": "hello"}]}}]
+        });
+        assert_eq!(gemini_reply(&greply).ok(), Some("hello".to_string()));
+        assert!(gemini_reply(&serde_json::json!({})).is_err());
+
+        let o = ollama_chat_body("gemma4:12b", &[ChatMessage::user("hi")]);
+        assert_eq!(o["stream"], false);
+        assert_eq!(o["think"], false);
+        assert_eq!(o["options"]["num_ctx"], 16384);
+        assert_eq!(
+            ollama_chat_reply(&serde_json::json!({"message": {"content": "ok"}})).ok(),
+            Some("ok".to_string())
+        );
+        assert!(ollama_chat_reply(&serde_json::json!({"message": {"content": "  "}})).is_err());
+    }
+
+    #[tokio::test]
+    async fn chat_with_settings_refuses_empty_model() {
+        let s = LlmSettings::default();
+        let res = chat_with_settings(&s, None, vec![ChatMessage::user("hi")]).await;
+        assert!(matches!(res, Err(DeviceError::InvalidInput(_))));
     }
 }
