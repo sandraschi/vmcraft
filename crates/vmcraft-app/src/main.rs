@@ -7,6 +7,7 @@ mod iso_ui;
 mod modals;
 mod pages_infra;
 mod pages_ops;
+mod pages_vms;
 mod parsers;
 mod settings_ui;
 mod theme;

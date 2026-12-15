@@ -11,7 +11,7 @@ Pure-Rust ArtCraft Virtual Machine workstation for local virtualization manageme
 >
 > **Sub-Guides**: [Workstation & Hypervisors](docs/01_workstation_and_hypervisors.md) · [ISOs, Snapshots & Storage](docs/02_isos_snapshots_and_storage.md) · [Detonate, Airgap & Sandbox](docs/03_detonate_airgap_and_sandbox.md) · [CLI & MCP](docs/04_cli_and_mcp.md)
 
-Status: **v0.2.0 (pre-1.0, T2 test floor met; 60 workspace tests; CI green)** - L1 core + L2 CLI/MCP + L3 egui desktop app, multi-hypervisor VirtualBox 7+, Hyper-V, and Firecracker KVM Micro-VMs (via WSL2), Linux/UEFI/Fido ISO Library & Fetcher, ArtCraft Command Bus, Clean-Room Detonation Pipeline & Airgap Isolation.
+Status: **v0.2.0+ (pre-1.0, T2 test floor met; 84 workspace tests; clippy `-D warnings` green)** - L1 core + L2 CLI/MCP + L3 egui desktop app, multi-hypervisor VirtualBox 7+, Hyper-V (checkpoints + PowerShell Direct guest exec), and Firecracker KVM Micro-VMs (via WSL2), Linux/UEFI/Fido ISO Library & Fetcher, ArtCraft Command Bus, Clean-Room Detonation Pipeline & Airgap Isolation, `craft-biz-ui` 11-skin engine + 7-locale i18n, bundled agent skills (MCP resources + CLI), dedicated Settings page, and in-app Chat dock.
 
 - User Help Guide: [HELP.md](HELP.md)
 
@@ -39,7 +39,7 @@ Installs the Windows app and the CLI (Start Menu shortcut, CLI on the user PATH)
 |---|---|---|---|
 | `crates/vmcraft-core` | L1 | In-process command dispatch bus (`Command::dispatch`), ArtCraft command bus registry (`commands_catalog`, `describe_command`, `parse_command`), VBoxManage orchestration, Hyper-V CIM probe, Linux/UEFI/Fido ISO catalog & SHA-256 fetcher (`iso.rs`), ephemeral sandbox execution, strict input validators. | [crates/vmcraft-core/README.md](crates/vmcraft-core/README.md) |
 | `crates/vmcraft-mcp` | L2 | Binary providing human CLI subcommands (`commands --json`, `describe`, `run`, `batch`, `vm`, `hyperv`, `snapshot`, `iso`, etc.) and standard Model Context Protocol (MCP) JSON-RPC stdio. Dual-aliased to support both modern `vmcraft.*` names and legacy portmanteaus (`vm_management`, `snapshot_management`, `hyperv_management`, etc.). | [crates/vmcraft-mcp/README.md](crates/vmcraft-mcp/README.md) |
-| `crates/vmcraft-app` | L3 | Native eframe/egui desktop application with 12 tabs (`Dashboard`, `VMs`, `Snapshots`, `Network`, `Disks`, `ISOs`, `Shot`, `Detonate`, `Swarm`, `Sandbox`, `Commands`, `Help`), non-blocking asynchronous message passing (`mpsc::channel`), live multi-hypervisor VM table, ISO library & fetcher, snapshot controls, in-app framebuffer image viewer, command bus explorer, and safety gating. | [crates/vmcraft-app/README.md](crates/vmcraft-app/README.md) |
+| `crates/vmcraft-app` | L3 | Native eframe/egui desktop application with 13 pages (`Dashboard`, `VMs`, `Snapshots`, `Network`, `Disks`, `ISOs`, `Shot`, `Detonate`, `Swarm`, `Sandbox`, `Commands`, `Settings`, `Help`), `craft-biz-ui` 11-palette skin engine + 7-locale i18n, in-app Chat dock (`Ctrl+J`), non-blocking asynchronous message passing (`mpsc::channel`), live multi-hypervisor VM table, ISO library & fetcher, snapshot controls, in-app framebuffer image viewer, command bus explorer, and safety gating. | [crates/vmcraft-app/README.md](crates/vmcraft-app/README.md) |
 
 ---
 
@@ -50,10 +50,12 @@ Installs the Windows app and the CLI (Start Menu shortcut, CLI on the user PATH)
 | VirtualBox 7+ lifecycle (`vm_list`, `vm_info`, `vm_create`, `vm_start`, `vm_stop`, `vm_delete`) | Implemented | Shells out to `VBoxManage`; mutating ops gated behind `--yes` / `VMCRAFT_ALLOW_MUTATE=1`. |
 | Snapshots, Host-Only Networks, `.vdi` Disks, Framebuffer Screenshots | Implemented | `snapshot_*`, `network_*`, `disk_*`, `vm_shot` with in-app PNG preview. |
 | Hyper-V discovery & start/stop (`hyperv_list`, `hyperv_start`, `hyperv_stop`) | Implemented | Windows-only via PowerShell CIM; returns `status: down` when absent. |
-| Provisioning verbs (`vm.clone`, `vm.ip`, `vm.portforward`, `vm.configure`) | Implemented | VirtualBox only; via `run --cmd` / `vmcraft.run`. Port-forward binds 127.0.0.1 and refuses host ports below 1024. Mutating verbs gated like the rest. |
-| Hyper-V checkpoints (`hyperv.snapshot.list` / `.create` / `.restore` / `.delete`) | Implemented, unit tested | PowerShell checkpoint cmdlets; not yet exercised against a live Windows guest. |
-| Hyper-V guest exec (PowerShell Direct) | Not implemented | Planned; needs a Windows Hyper-V guest to test against. |
-| ArtCraft Command Bus (`commands_catalog`, `describe_command`, `parse_command`, `dispatch`) | Implemented | 37 cataloged operations shared across L1/L2/L3. |
+| Provisioning verbs (`vm.clone`, `vm.ip`, `vm.portforward`, `vm.configure`) | Implemented | Full CLI (`vm clone|ip|portforward|configure`), named MCP tools (`vmcraft.vm_clone`, `vmcraft.vm_ip`, `vmcraft.vm_portforward`, `vmcraft.vm_configure`), and command bus. Port-forward binds 127.0.0.1 and refuses host ports below 1024. |
+| Hyper-V checkpoints (`hyperv.snapshot.list` / `.create` / `.restore` / `.delete`) | Implemented, unit tested | Full CLI (`hyperv snapshot list|create|restore|delete`), named MCP tools (`vmcraft.hyperv_snapshot_*`), and command bus; PowerShell checkpoint cmdlets. |
+| Hyper-V guest exec (`hyperv.exec` / PowerShell Direct) | Implemented, unit tested | Full CLI (`hyperv exec`), named MCP tool (`vmcraft.hyperv_guest_exec`), and command bus; `Invoke-Command -VMName` with safe single-quote escaping and confirm gate. |
+| Bundled Agent Skills & In-App Chat Dock | Implemented | Embedded `skills/vmcraft-workflow/SKILL.md` served via MCP `resources/list` + `resources/read` (`skill://vmcraft-workflow/SKILL.md`), `vmcraft_skill_read`, CLI `skills list|show|export`, Help > Bundled Skills, and right-dock Chat (`Ctrl+J`) with live Ollama/LM Studio discovery, Gemini/OpenAI/Anthropic/BYOK support, and Settings page (`Ctrl+,`). |
+| `craft-biz-ui` Skinning & 7-Locale i18n | Implemented | 11 studio palettes, 5 card decorations, 7 backdrops, Daylight toggle, and 7 fleet locales (`en/de/fr/es/ja/ko/zh`) persisted under `%LOCALAPPDATA%\vmcraft\`. |
+| ArtCraft Command Bus (`commands_catalog`, `describe_command`, `parse_command`, `dispatch`) | Implemented | 46 cataloged operations shared across L1/L2/L3. |
 | Linux, UEFI Shell & External-Fido Windows ISO Library (`iso_catalog`, `iso_list`, `iso_verify`, `iso_fetch`, `iso_attach`) | Implemented | Curated Linux + UEFI Shell HTTPS streaming fetcher with SHA-256 sidecars, VirtualBox optical attach, and optional external `Fido.ps1` Windows URL resolver with 20h cache (GPLv3 code never bundled). |
 | Ephemeral Sandbox (`sandbox_run`) | Implemented | 30s timeout local subprocess runner for `python` / `powershell` / `pwsh`. |
 | Airgap & Guest Control (`airgap_set`, `guest_exec`, `guest_copyto`, `guest_copyfrom`) | Implemented | Uses `VBoxManage` link-state / clipboard / DnD disablement and `guestcontrol`. |
@@ -109,15 +111,16 @@ To register `vmcraft` as an MCP server in Claude Desktop, OpenCode, or Cursor:
 ### MCP Tools & Dual Aliases
 All tools are dual-aliased to ensure 100% backward compatibility with legacy tooling:
 - `vmcraft.status` / `virtualization_shutdown` / `info_tools`
-- `vmcraft.vm_list`, `vmcraft.vm_info`, `vmcraft.vm_create`, `vmcraft.vm_start`, `vmcraft.vm_stop`, `vmcraft.vm_delete` (legacy alias: `vm_management`)
+- `vmcraft.vm_list`, `vmcraft.vm_info`, `vmcraft.vm_create`, `vmcraft.vm_start`, `vmcraft.vm_stop`, `vmcraft.vm_delete`, `vmcraft.vm_clone`, `vmcraft.vm_ip`, `vmcraft.vm_portforward`, `vmcraft.vm_configure` (legacy alias: `vm_management`)
 - `vmcraft.snapshot_list`, `vmcraft.snapshot_create`, `vmcraft.snapshot_restore`, `vmcraft.snapshot_delete` (legacy alias: `snapshot_management`)
 - `vmcraft.network_list`, `vmcraft.network_create`, `vmcraft.network_remove` (legacy alias: `network_management`)
 - `vmcraft.disk_list`, `vmcraft.disk_create` (legacy alias: `storage_management`)
 - `vmcraft.vm_shot` (captures PNG screenshot)
 - `vmcraft.host_info` (legacy alias: `system_management`)
 - `vmcraft.sandbox_run` (legacy alias: `create_sandbox`, `stop_sandbox`)
-- `vmcraft.hyperv_list`, `vmcraft.hyperv_start`, `vmcraft.hyperv_stop` (legacy alias: `hyperv_management`)
+- `vmcraft.hyperv_list`, `vmcraft.hyperv_start`, `vmcraft.hyperv_stop`, `vmcraft.hyperv_snapshot_list`, `vmcraft.hyperv_snapshot_create`, `vmcraft.hyperv_snapshot_restore`, `vmcraft.hyperv_snapshot_delete`, `vmcraft.hyperv_guest_exec` (legacy alias: `hyperv_management`)
 - `vmcraft.commands`, `vmcraft.describe`, `vmcraft.run` (ArtCraft Command Bus)
+- `vmcraft_skill_read` + MCP `resources/list` & `resources/read` (`skill://vmcraft-workflow/SKILL.md`)
 - `vmcraft.airgap_set` (Hardware/link-level network disconnect & clipboard/DnD block)
 - `vmcraft.guest_exec`, `vmcraft.guest_copyto`, `vmcraft.guest_copyfrom` (In-guest orchestration via guest additions)
 - `vmcraft.pipeline_detonate` (Untrusted keygen explosion, in-guest disassembly under airgap, clean extraction, and auto-rollback)
