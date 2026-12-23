@@ -221,7 +221,7 @@ pub fn render_help_page(ui: &mut egui::Ui, active_tab: &mut HelpTab, colors: &He
                 });
             }
             HelpTab::Planned => {
-                section_card(ui, colors, "Roadmap (Unbuilt — Honest Status)", |ui| {
+                section_card(ui, colors, "Roadmap (Unbuilt - Honest Status)", |ui| {
                     bullet(ui, colors, "QEMU/KVM & Apple Virtualization", "Native Linux QEMU/KVM and macOS Virtualization.framework providers alongside VirtualBox and Hyper-V.");
                     bullet(ui, colors, "Unattended Seed ISO Generator", "Pure-Rust autounattend.xml (Windows) and cloud-init NoCloud (Linux) seed ISO generator paired with the ISOs tab.");
                     bullet(ui, colors, "Live GUI Control Port", "Optional `--control PORT` bridge for external live UI automation.");

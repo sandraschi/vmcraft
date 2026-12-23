@@ -3,7 +3,7 @@
 //! Joe Schmoe rule: passwords must survive restarts WITHOUT living in
 //! files. `ui.json` holds config; this vault holds the 8 secrets. Reads
 //! fail soft (session-only mode + a note) when the vault is unavailable
-//! (headless CI, locked keychains) — never a crash, never a log line.
+//! (headless CI, locked keychains) - never a crash, never a log line.
 #![deny(clippy::unwrap_used)]
 #![deny(clippy::expect_used)]
 #![deny(clippy::panic)]
@@ -12,7 +12,7 @@
 
 pub const SERVICE: &str = "rust-vmcraft-mcp";
 
-/// Secret slots. Names are stable — renaming orphans stored credentials.
+/// Secret slots. Names are stable - renaming orphans stored credentials.
 /// Add a slot here only with a UI field that reads/writes it (YAGNI).
 pub const TAPO_PASSWORD: &str = "tapo-password";
 pub const CAMERA_PASSWORD: &str = "camera-password";

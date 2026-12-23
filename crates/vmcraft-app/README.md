@@ -21,18 +21,18 @@ Native Windows/cross-platform desktop workstation built on `eframe`/`egui` (`0.3
 
 ## Modules
 
-- `src/main.rs` — Entry point, `--smoke` headless verification gate, native viewport config.
-- `src/app.rs` — `VmApp` state machine, Craft standard menu bar (`Session`, `Edit`, `View`, `Command`, `Window`, `Help`), Dark/Light `Palette`, Command Palette (`Ctrl+K`), Keyboard Shortcuts (`F1`), and page routing.
-- `src/iso_ui.rs` — Modular **ISOs** tab (`IsoUiState`, catalog cards, local library grid, Fido/custom URL bar).
-- `src/help_ui.rs` — Modular 7-tab **Help Center** with detailed human-readable operator guides and theme-aware high-contrast styling.
+- `src/main.rs` - Entry point, `--smoke` headless verification gate, native viewport config.
+- `src/app.rs` - `VmApp` state machine, Craft standard menu bar (`Session`, `Edit`, `View`, `Command`, `Window`, `Help`), Dark/Light `Palette`, Command Palette (`Ctrl+K`), Keyboard Shortcuts (`F1`), and page routing.
+- `src/iso_ui.rs` - Modular **ISOs** tab (`IsoUiState`, catalog cards, local library grid, Fido/custom URL bar).
+- `src/help_ui.rs` - Modular 7-tab **Help Center** with detailed human-readable operator guides and theme-aware high-contrast styling.
 
 ## Shortcuts & Running
 
-- `Ctrl+K` / `Ctrl+Shift+P` — Command Palette
-- `Ctrl+B` — Toggle Tab Bar
-- `F1` — Keyboard Shortcuts
-- `F5` — Refresh hypervisors & local ISO library
-- `Ctrl+MouseWheel` / `Ctrl+=` / `Ctrl+-` / `Ctrl+1` — Zoom in / out / reset 100%
+- `Ctrl+K` / `Ctrl+Shift+P` - Command Palette
+- `Ctrl+B` - Toggle Tab Bar
+- `F1` - Keyboard Shortcuts
+- `F5` - Refresh hypervisors & local ISO library
+- `Ctrl+MouseWheel` / `Ctrl+=` / `Ctrl+-` / `Ctrl+1` - Zoom in / out / reset 100%
 
 ```powershell
 cargo run -p vmcraft-app

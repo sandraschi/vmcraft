@@ -53,10 +53,10 @@ vmcraft-mcp firecracker probe
 
 ## Environment Variables
 
-- `VMCRAFT_ALLOW_MUTATE=1` — Globally allows mutating operations without passing `--yes` per call.
-- `VMCRAFT_ISO_DIR` — Overrides the default `~/.vmcraft/isos` local ISO library path.
-- `VMCRAFT_FIDO_SCRIPT` — Path to an optional external `Fido.ps1` script for Windows 10/11 ISO URL resolution.
-- `VBOXMANAGE_PATH` — Explicit path to `VBoxManage.exe` if not in the default Oracle VirtualBox install directory or `PATH`.
+- `VMCRAFT_ALLOW_MUTATE=1` - Globally allows mutating operations without passing `--yes` per call.
+- `VMCRAFT_ISO_DIR` - Overrides the default `~/.vmcraft/isos` local ISO library path.
+- `VMCRAFT_FIDO_SCRIPT` - Path to an optional external `Fido.ps1` script for Windows 10/11 ISO URL resolution.
+- `VBOXMANAGE_PATH` - Explicit path to `VBoxManage.exe` if not in the default Oracle VirtualBox install directory or `PATH`.
 
 ## Verification
 
