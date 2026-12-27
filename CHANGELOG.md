@@ -1,5 +1,11 @@
 # Changelog - vmcraft
 
+## [2026-12-27] Unreleased (post-v0.3.0) - craft-biz-ui v0.3.11, Chat Tool Loop, Luminous UI Polish, Modularization & QEMU/KVM Provider
+- **Upgrade & UI Polish (`926ecac`)**: Bumped `craft-biz-ui` to `v0.3.11`; replaced plain Dashboard KPI cards and static frames with `craft_biz_ui::skins::luminous_kpi_grid`, `skin_card` (DropShadow/NeonGlow/OrnateDoubleBorder/LcarsBracket), and vector `status_led` indicators across Dashboard, VMs, Settings, Chat, and status bar.
+- **Native Chat Tool-Calling Loop (`926ecac`)**: Added multi-provider tool calling (`chat_turn_with_tools` for Ollama, OpenAI-compat, Google Gemini, Anthropic; up to 6 rounds) with direct execution for 10 read-only tools, inline `Allow once` / `Deny` Confirm Cards for 6 mutating tools, collapsible tool result cards, and a `Tools: ON/OFF` toggle.
+- **Modularization (`41a9182`)**: Extracted `crates/vmcraft-mcp/src/mcp_server.rs`, `crates/vmcraft-core/src/catalog.rs`, `crates/vmcraft-core/src/parser.rs`, `crates/vmcraft-core/src/hyperv.rs`, and `crates/vmcraft-app/src/drain.rs`.
+- **QEMU/KVM Provider (`a4bc806`)**: Added `crates/vmcraft-core/src/qemu.rs` (`qemu.probe`, `qemu.list`, `qemu.disk.create`, `qemu.start`, `qemu.stop`) with `/dev/kvm` detection, loopback-only SSH forwarding, confirm gating, CLI `qemu ...`, MCP `vmcraft.qemu_*`, and unit tests (88 workspace tests passing).
+
 ## [2026-12-27] v0.3.0 - Full CLI/MCP parity, Hyper-V Guest Exec, Skins/i18n/Settings, Bundled Skills & Chat Dock
 - **MCP Protocol Negotiation**: `initialize` now negotiates `protocolVersion` with the client instead of hardcoding `2026-07-28`; bumped `craft-biz-ui` to `v0.3.6`; scrubbed remaining em dashes across the repo.
 - **CLI & MCP Parity (`vmcraft-mcp`)**: Added dedicated CLI subcommands (`vm clone|ip|portforward|configure`, `hyperv snapshot list|create|restore|delete`, `hyperv exec`, `skills list|show|export`) and named MCP tools (`vmcraft.vm_clone`, `vmcraft.vm_ip`, `vmcraft.vm_portforward`, `vmcraft.vm_configure`, `vmcraft.hyperv_snapshot_list|create|restore|delete`, `vmcraft.hyperv_guest_exec`, `vmcraft_skill_read`).

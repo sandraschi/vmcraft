@@ -11,7 +11,7 @@ Pure-Rust ArtCraft Virtual Machine workstation for local virtualization manageme
 >
 > **Sub-Guides**: [Workstation & Hypervisors](docs/01_workstation_and_hypervisors.md) · [ISOs, Snapshots & Storage](docs/02_isos_snapshots_and_storage.md) · [Detonate, Airgap & Sandbox](docs/03_detonate_airgap_and_sandbox.md) · [CLI & MCP](docs/04_cli_and_mcp.md)
 
-Status: **v0.3.0 (pre-1.0, T2 test floor met; 85 workspace tests; clippy `-D warnings` green)** - L1 core + L2 CLI/MCP + L3 egui desktop app, multi-hypervisor VirtualBox 7+, Hyper-V (checkpoints + PowerShell Direct guest exec), and Firecracker KVM Micro-VMs (via WSL2), Linux/UEFI/Fido ISO Library & Fetcher, ArtCraft Command Bus, Clean-Room Detonation Pipeline & Airgap Isolation, `craft-biz-ui` 11-skin engine + 7-locale i18n, bundled agent skills (MCP resources + CLI), dedicated Settings page, and in-app Chat dock.
+Status: **v0.3.0+ (pre-1.0, T2 test floor met; 88 workspace tests; clippy `-D warnings` green)** - L1 core + L2 CLI/MCP + L3 egui desktop app, multi-hypervisor VirtualBox 7+, Hyper-V (checkpoints + PowerShell Direct guest exec), QEMU/KVM (`qemu.probe|list|disk.create|start|stop`), and Firecracker KVM Micro-VMs (via WSL2), Linux/UEFI/Fido ISO Library & Fetcher, ArtCraft Command Bus (51 verbs), Clean-Room Detonation Pipeline & Airgap Isolation, `craft-biz-ui v0.3.11` luminous 11-skin engine + 7-locale i18n, bundled agent skills (MCP resources + CLI), dedicated Settings page, and in-app Chat dock with native multi-provider tool calling.
 
 - User Help Guide: [HELP.md](HELP.md)
 
@@ -55,13 +55,13 @@ Installs the Windows app and the CLI (Start Menu shortcut, CLI on the user PATH)
 | Hyper-V guest exec (`hyperv.exec` / PowerShell Direct) | Implemented, unit tested | Full CLI (`hyperv exec`), named MCP tool (`vmcraft.hyperv_guest_exec`), and command bus; `Invoke-Command -VMName` with safe single-quote escaping and confirm gate. |
 | Bundled Agent Skills & In-App Chat Dock | Implemented | Embedded `skills/vmcraft-workflow/SKILL.md` served via MCP `resources/list` + `resources/read` (`skill://vmcraft-workflow/SKILL.md`), `vmcraft_skill_read`, CLI `skills list|show|export`, Help > Bundled Skills, and right-dock Chat (`Ctrl+J`) with live Ollama/LM Studio discovery, Gemini/OpenAI/Anthropic/BYOK support, and Settings page (`Ctrl+,`). |
 | `craft-biz-ui` Skinning & 7-Locale i18n | Implemented | 11 studio palettes, 5 card decorations, 7 backdrops, Daylight toggle, and 7 fleet locales (`en/de/fr/es/ja/ko/zh`) persisted under `%LOCALAPPDATA%\vmcraft\`. |
-| ArtCraft Command Bus (`commands_catalog`, `describe_command`, `parse_command`, `dispatch`) | Implemented | 46 cataloged operations shared across L1/L2/L3. |
+| ArtCraft Command Bus (`commands_catalog`, `describe_command`, `parse_command`, `dispatch`) | Implemented | 51 cataloged operations shared across L1/L2/L3. |
 | Linux, UEFI Shell & External-Fido Windows ISO Library (`iso_catalog`, `iso_list`, `iso_verify`, `iso_fetch`, `iso_attach`) | Implemented | Curated Linux + UEFI Shell HTTPS streaming fetcher with SHA-256 sidecars, VirtualBox optical attach, and optional external `Fido.ps1` Windows URL resolver with 20h cache (GPLv3 code never bundled). |
 | Ephemeral Sandbox (`sandbox_run`) | Implemented | 30s timeout local subprocess runner for `python` / `powershell` / `pwsh`. |
 | Airgap & Guest Control (`airgap_set`, `guest_exec`, `guest_copyto`, `guest_copyfrom`) | Implemented | Uses `VBoxManage` link-state / clipboard / DnD disablement and `guestcontrol`. |
 | Clean-Room Detonation & Naked Install (`pipeline_detonate`, `pipeline_naked_install`) | Partial | Implemented over VirtualBox `guestcontrol`; requires pre-configured baseline VM + Guest Additions. |
 | Firecracker KVM Micro-VMs (`firecracker_probe`, `firecracker_list`, `firecracker_spawn`, `firecracker_kill`) | Partial | Windows-host WSL2 bridge (`wsl.exe` + `/dev/kvm`); requires `firecracker` + kernel/rootfs inside WSL2. |
-| QEMU / native Linux KVM / macOS Virtualization.framework providers | Planned | Not yet implemented (`HANDOVER.md` next step). |
+| QEMU / Linux KVM provider (`qemu.probe`, `qemu.list`, `qemu.disk.create`, `qemu.start`, `qemu.stop`) | Implemented, unit tested | Pure-Rust `qemu-system-x86_64` / `qemu-img` + `/dev/kvm` detection, loopback-only SSH forwarding (`>= 1024`), confirm-gated mutations, CLI `qemu ...` and MCP `vmcraft.qemu_*`. macOS Virtualization.framework still planned. |
 | Live GUI control port (`--control PORT`) & `craft-ai-core` chat migration | Planned | Own `llm.rs` exists in `vmcraft-core`; control port not yet wired. |
 
 ---
