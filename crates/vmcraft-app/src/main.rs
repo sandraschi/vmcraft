@@ -2,6 +2,7 @@ use eframe::egui;
 
 mod app;
 mod chat_ui;
+mod drain;
 mod help_ui;
 mod iso_ui;
 mod modals;
