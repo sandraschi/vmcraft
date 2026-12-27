@@ -731,6 +731,40 @@ pub fn parse_command(id: &str, params: &Value) -> Result<Command, String> {
                 confirm,
             })
         }
+        "qemu.probe" => Ok(Command::QemuProbe),
+        "qemu.list" => Ok(Command::QemuList),
+        "qemu.disk.create" => Ok(Command::QemuDiskCreate {
+            name: pstr(params, "name"),
+            size_gb: pu32(params, "size_gb").unwrap_or(20),
+            confirm: pbool(params, "confirm"),
+        }),
+        "qemu.start" => {
+            let opt = |k: &str| {
+                params
+                    .get(k)
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .map(String::from)
+            };
+            let ssh_port = pu32(params, "ssh_port").and_then(|v| u16::try_from(v).ok());
+            Ok(Command::QemuStart {
+                name: pstr(params, "name"),
+                disk_path: opt("disk_path"),
+                iso_path: opt("iso_path"),
+                memory_mb: pu32(params, "memory_mb").unwrap_or(2048),
+                cpus: pu32(params, "cpus").unwrap_or(2),
+                ssh_port,
+                enable_kvm: params
+                    .get("enable_kvm")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true),
+                confirm: pbool(params, "confirm"),
+            })
+        }
+        "qemu.stop" => Ok(Command::QemuStop {
+            name: pstr(params, "name"),
+            confirm: pbool(params, "confirm"),
+        }),
         _ => Err(format!("unknown command id '{id}'")),
     }
 }

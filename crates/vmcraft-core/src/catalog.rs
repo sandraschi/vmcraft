@@ -451,6 +451,52 @@ pub fn commands_catalog() -> Value {
                 "iso_path": "string",
                 "confirm": "boolean (default: false)"
             }
+        },
+        {
+            "id": "qemu.probe",
+            "label": "Probe QEMU / KVM",
+            "description": "Detect qemu-system-x86_64, qemu-img, and Linux /dev/kvm availability",
+            "params": {}
+        },
+        {
+            "id": "qemu.list",
+            "label": "List QEMU VMs",
+            "description": "List .qcow2 VM images and running PID state in ~/.vmcraft/qemu",
+            "params": {}
+        },
+        {
+            "id": "qemu.disk.create",
+            "label": "Create QEMU qcow2 Disk",
+            "description": "Create a sparse .qcow2 virtual disk via qemu-img",
+            "params": {
+                "name": "string",
+                "size_gb": "integer (1..2048, default: 20)",
+                "confirm": "boolean (default: false)"
+            }
+        },
+        {
+            "id": "qemu.start",
+            "label": "Start QEMU / KVM VM",
+            "description": "Launch a headless QEMU/KVM virtual machine with optional loopback SSH forward",
+            "params": {
+                "name": "string",
+                "disk_path": "string (optional)",
+                "iso_path": "string (optional)",
+                "memory_mb": "integer (default: 2048)",
+                "cpus": "integer (default: 2)",
+                "ssh_port": "integer >= 1024 (optional)",
+                "enable_kvm": "boolean (default: true)",
+                "confirm": "boolean (default: false)"
+            }
+        },
+        {
+            "id": "qemu.stop",
+            "label": "Stop QEMU VM",
+            "description": "Terminate a running QEMU VM tracked by ~/.vmcraft/qemu/<name>.pid",
+            "params": {
+                "name": "string",
+                "confirm": "boolean (default: false)"
+            }
         }
     ])
 }

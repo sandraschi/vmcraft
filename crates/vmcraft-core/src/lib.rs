@@ -15,6 +15,7 @@ pub mod iso;
 pub mod llm;
 pub mod parser;
 pub mod pipeline;
+pub mod qemu;
 pub mod skills;
 pub mod vm;
 
@@ -294,6 +295,27 @@ pub enum Command {
         iso_path: String,
         confirm: bool,
     },
+    QemuProbe,
+    QemuList,
+    QemuDiskCreate {
+        name: String,
+        size_gb: u32,
+        confirm: bool,
+    },
+    QemuStart {
+        name: String,
+        disk_path: Option<String>,
+        iso_path: Option<String>,
+        memory_mb: u32,
+        cpus: u32,
+        ssh_port: Option<u16>,
+        enable_kvm: bool,
+        confirm: bool,
+    },
+    QemuStop {
+        name: String,
+        confirm: bool,
+    },
     BridgeEvent {
         title: String,
         summary: String,
@@ -520,6 +542,36 @@ pub async fn dispatch(cmd: Command) -> Value {
             iso_path,
             confirm,
         } => iso::iso_attach(&vm, &iso_path, confirm).await,
+        Command::QemuProbe => qemu::qemu_probe().await,
+        Command::QemuList => qemu::qemu_list().await,
+        Command::QemuDiskCreate {
+            name,
+            size_gb,
+            confirm,
+        } => qemu::qemu_disk_create(&name, size_gb, confirm).await,
+        Command::QemuStart {
+            name,
+            disk_path,
+            iso_path,
+            memory_mb,
+            cpus,
+            ssh_port,
+            enable_kvm,
+            confirm,
+        } => {
+            qemu::qemu_start(
+                &name,
+                disk_path.as_deref(),
+                iso_path.as_deref(),
+                memory_mb,
+                cpus,
+                ssh_port,
+                enable_kvm,
+                confirm,
+            )
+            .await
+        }
+        Command::QemuStop { name, confirm } => qemu::qemu_stop(&name, confirm).await,
         Command::BridgeEvent { title, summary } => {
             json!({"tool": "bridge.event", "status": "ok", "title": title, "summary": summary})
         }

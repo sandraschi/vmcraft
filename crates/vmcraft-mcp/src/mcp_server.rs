@@ -50,6 +50,11 @@ pub(crate) fn tools_list() -> Value {
         {"name": "vmcraft.iso_verify", "description": "Stream SHA-256 verify a local ISO image (read-only)"},
         {"name": "vmcraft.iso_fetch", "description": "Resolve URL or download Linux/UEFI/Fido-Windows ISO (needs --yes / allow for download)"},
         {"name": "vmcraft.iso_attach", "description": "Attach local ISO to a VirtualBox VM optical drive (needs --yes / allow)"},
+        {"name": "vmcraft.qemu_probe", "description": "Probe QEMU binaries and Linux /dev/kvm availability (read-only)"},
+        {"name": "vmcraft.qemu_list", "description": "List QEMU .qcow2 images and running PIDs in ~/.vmcraft/qemu (read-only)"},
+        {"name": "vmcraft.qemu_disk_create", "description": "Create sparse .qcow2 disk via qemu-img (needs --yes / allow)"},
+        {"name": "vmcraft.qemu_start", "description": "Launch headless QEMU/KVM VM (needs --yes / allow)"},
+        {"name": "vmcraft.qemu_stop", "description": "Stop running QEMU VM by pidfile (needs --yes / allow)"},
         {"name": "vmcraft_skill_read", "description": "Read a bundled vmcraft agent skill (SKILL.md) by name or URI (read-only)"}
     ]})
 }
@@ -585,6 +590,47 @@ pub(crate) async fn call_tool(name: &str, args: &Value) -> Value {
             dispatch(Command::IsoAttach {
                 vm: s("vm"),
                 iso_path: s("iso_path"),
+                confirm: b(args, "confirm") || b(args, "yes"),
+            })
+            .await
+        }
+        "vmcraft.qemu_probe" | "qemu_probe" => dispatch(Command::QemuProbe).await,
+        "vmcraft.qemu_list" | "qemu_list" => dispatch(Command::QemuList).await,
+        "vmcraft.qemu_disk_create" | "qemu_disk_create" => {
+            dispatch(Command::QemuDiskCreate {
+                name: s("name"),
+                size_gb: u("size_gb").unwrap_or(20),
+                confirm: b(args, "confirm") || b(args, "yes"),
+            })
+            .await
+        }
+        "vmcraft.qemu_start" | "qemu_start" => {
+            let opt = |k: &str| {
+                let v = s(k);
+                if v.trim().is_empty() {
+                    None
+                } else {
+                    Some(v)
+                }
+            };
+            dispatch(Command::QemuStart {
+                name: s("name"),
+                disk_path: opt("disk_path"),
+                iso_path: opt("iso_path"),
+                memory_mb: u("memory_mb").unwrap_or(2048),
+                cpus: u("cpus").unwrap_or(2),
+                ssh_port: u("ssh_port").and_then(|v| u16::try_from(v).ok()),
+                enable_kvm: args
+                    .get("enable_kvm")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true),
+                confirm: b(args, "confirm") || b(args, "yes"),
+            })
+            .await
+        }
+        "vmcraft.qemu_stop" | "qemu_stop" => {
+            dispatch(Command::QemuStop {
+                name: s("name"),
                 confirm: b(args, "confirm") || b(args, "yes"),
             })
             .await

@@ -92,6 +92,10 @@ enum Top {
         #[command(subcommand)]
         op: IsoOp,
     },
+    Qemu {
+        #[command(subcommand)]
+        op: QemuOp,
+    },
     Skills {
         #[command(subcommand)]
         op: SkillsOp,
@@ -533,6 +537,44 @@ enum IsoOp {
     },
 }
 
+#[derive(Subcommand, Debug)]
+enum QemuOp {
+    Probe,
+    List,
+    DiskCreate {
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value_t = 20)]
+        size_gb: u32,
+        #[arg(long, default_value_t = false)]
+        yes: bool,
+    },
+    Start {
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        disk: Option<String>,
+        #[arg(long)]
+        iso: Option<String>,
+        #[arg(long, default_value_t = 2048)]
+        memory_mb: u32,
+        #[arg(long, default_value_t = 2)]
+        cpus: u32,
+        #[arg(long)]
+        ssh_port: Option<u16>,
+        #[arg(long, default_value_t = true)]
+        kvm: bool,
+        #[arg(long, default_value_t = false)]
+        yes: bool,
+    },
+    Stop {
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value_t = false)]
+        yes: bool,
+    },
+}
+
 fn print_json(v: &Value) {
     println!(
         "{}",
@@ -853,6 +895,43 @@ async fn main() {
                 })
                 .await,
             ),
+        },
+        Some(Top::Qemu { op }) => match op {
+            QemuOp::Probe => print_json(&dispatch(Command::QemuProbe).await),
+            QemuOp::List => print_json(&dispatch(Command::QemuList).await),
+            QemuOp::DiskCreate { name, size_gb, yes } => print_json(
+                &dispatch(Command::QemuDiskCreate {
+                    name,
+                    size_gb,
+                    confirm: yes,
+                })
+                .await,
+            ),
+            QemuOp::Start {
+                name,
+                disk,
+                iso,
+                memory_mb,
+                cpus,
+                ssh_port,
+                kvm,
+                yes,
+            } => print_json(
+                &dispatch(Command::QemuStart {
+                    name,
+                    disk_path: disk,
+                    iso_path: iso,
+                    memory_mb,
+                    cpus,
+                    ssh_port,
+                    enable_kvm: kvm,
+                    confirm: yes,
+                })
+                .await,
+            ),
+            QemuOp::Stop { name, yes } => {
+                print_json(&dispatch(Command::QemuStop { name, confirm: yes }).await)
+            }
         },
         Some(Top::Vm { op }) => match op {
             VmOp::List { limit, .. } => print_json(&dispatch(Command::VmList { limit }).await),
@@ -1348,6 +1427,33 @@ mod tests {
         ])
         .is_ok());
         assert!(Cli::try_parse_from(["vmcraft-mcp", "skills", "export"]).is_ok());
+        assert!(Cli::try_parse_from(["vmcraft-mcp", "qemu", "probe"]).is_ok());
+        assert!(Cli::try_parse_from(["vmcraft-mcp", "qemu", "list"]).is_ok());
+        assert!(Cli::try_parse_from([
+            "vmcraft-mcp",
+            "qemu",
+            "disk-create",
+            "--name",
+            "dev",
+            "--size-gb",
+            "20",
+            "--yes",
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "vmcraft-mcp",
+            "qemu",
+            "start",
+            "--name",
+            "dev",
+            "--ssh-port",
+            "2222",
+            "--yes",
+        ])
+        .is_ok());
+        assert!(
+            Cli::try_parse_from(["vmcraft-mcp", "qemu", "stop", "--name", "dev", "--yes"]).is_ok()
+        );
     }
 
     #[tokio::test]
