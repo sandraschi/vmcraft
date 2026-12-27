@@ -5,12 +5,12 @@
 //! - Agentic DE Coop (MCP) card for Antigravity / Claude / Cursor without an API key
 
 use craft_biz_ui::i18n::{locale_selector, t, ChromeKey};
-use craft_biz_ui::skins::skin_settings_card;
+use craft_biz_ui::skins::{skin_card, skin_settings_card};
 use eframe::egui::{self, RichText};
 use vmcraft_core::llm::{env_key_presence, Provider};
 
 use crate::app::VmApp;
-use crate::theme::{card_frame, render_badge, Palette, ACCENT_CYAN, ACCENT_EMERALD};
+use crate::theme::{render_badge, Palette, ACCENT_CYAN, ACCENT_EMERALD};
 
 impl VmApp {
     pub(crate) fn render_settings_page(&mut self, ui: &mut egui::Ui, pal: Palette) {
@@ -36,10 +36,11 @@ impl VmApp {
             .show(ui, |ui| {
                 // 1. Appearance & Skins (craft-biz-ui)
                 skin_settings_card(ui, &mut self.skin_state);
+                let skin_pal = self.skin_state.palette();
                 ui.add_space(10.0);
 
                 // 2. Language (7 fleet locales)
-                card_frame(pal).show(ui, |ui| {
+                skin_card(ui, &skin_pal, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new("Language / Sprache / Idioma / \u{8a00}\u{8a9e}")
@@ -65,7 +66,7 @@ impl VmApp {
                 ui.add_space(10.0);
 
                 // 3. LLM & Chat Settings (two-column layout per CRAFT_SKILLS_AND_CHAT_STANDARD 3.9)
-                card_frame(pal).show(ui, |ui| {
+                skin_card(ui, &skin_pal, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(t(ChromeKey::LlmSettings, loc))
@@ -262,7 +263,7 @@ impl VmApp {
                 ui.add_space(10.0);
 
                 // 4. Agentic DE Coop (MCP) card
-                card_frame(pal).show(ui, |ui| {
+                skin_card(ui, &skin_pal, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new("Agentic DE Coop (MCP)")

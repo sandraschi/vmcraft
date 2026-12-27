@@ -1,6 +1,6 @@
 //! Workstation color palette, visuals, cards, pills, and menu helpers.
 
-use eframe::egui::{self, RichText};
+use eframe::egui;
 
 pub const ACCENT_CYAN: egui::Color32 = egui::Color32::from_rgb(56, 189, 248);
 pub const ACCENT_AMBER: egui::Color32 = egui::Color32::from_rgb(251, 146, 60);
@@ -91,32 +91,6 @@ impl Palette {
         };
         base
     }
-}
-
-pub fn card_frame(pal: Palette) -> egui::Frame {
-    egui::Frame::NONE
-        .fill(pal.card_bg)
-        .stroke(egui::Stroke::new(1.0, pal.card_border))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(egui::Margin::same(12))
-}
-
-pub fn render_kpi_card(
-    ui: &mut egui::Ui,
-    pal: Palette,
-    label: &str,
-    value: &str,
-    value_color: egui::Color32,
-    sub: &str,
-) {
-    card_frame(pal).show(ui, |ui| {
-        ui.set_min_width(150.0);
-        ui.label(RichText::new(label).small().color(pal.text_muted));
-        ui.add_space(2.0);
-        ui.label(RichText::new(value).size(20.0).strong().color(value_color));
-        ui.add_space(2.0);
-        ui.label(RichText::new(sub).small().color(pal.text_muted));
-    });
 }
 
 pub fn render_state_pill(ui: &mut egui::Ui, pal: Palette, state: &str) {

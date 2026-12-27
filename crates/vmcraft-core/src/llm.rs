@@ -769,6 +769,334 @@ pub async fn models(
     Ok(names)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: serde_json::Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct ToolSpec {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub parameters: serde_json::Value,
+    pub read_only: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum ChatTurnReply {
+    Text(String),
+    ToolCalls(Vec<ToolCall>),
+}
+
+fn openai_tools_json(tools: &[ToolSpec]) -> serde_json::Value {
+    serde_json::Value::Array(
+        tools
+            .iter()
+            .map(|t| {
+                serde_json::json!({
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.parameters,
+                    }
+                })
+            })
+            .collect(),
+    )
+}
+
+fn parse_openai_tool_calls(body: &serde_json::Value) -> Option<Vec<ToolCall>> {
+    let arr = body
+        .get("choices")
+        .and_then(|c| c.as_array())
+        .and_then(|a| a.first())
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("tool_calls"))
+        .and_then(|tc| tc.as_array())?;
+    let mut out = Vec::new();
+    for (idx, item) in arr.iter().enumerate() {
+        let id = item
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(String::from)
+            .unwrap_or_else(|| format!("call_{idx}"));
+        let Some(func) = item.get("function") else {
+            continue;
+        };
+        let Some(name) = func.get("name").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let args = match func.get("arguments") {
+            Some(serde_json::Value::String(raw)) => {
+                serde_json::from_str(raw).unwrap_or_else(|_| serde_json::json!({}))
+            }
+            Some(v) => v.clone(),
+            None => serde_json::json!({}),
+        };
+        out.push(ToolCall {
+            id,
+            name: name.to_string(),
+            arguments: args,
+        });
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+fn parse_ollama_tool_calls(body: &serde_json::Value) -> Option<Vec<ToolCall>> {
+    let arr = body
+        .get("message")
+        .and_then(|m| m.get("tool_calls"))
+        .and_then(|tc| tc.as_array())?;
+    let mut out = Vec::new();
+    for (idx, item) in arr.iter().enumerate() {
+        let Some(func) = item.get("function") else {
+            continue;
+        };
+        let Some(name) = func.get("name").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let args = func
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
+        out.push(ToolCall {
+            id: format!("ollama_{idx}"),
+            name: name.to_string(),
+            arguments: args,
+        });
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+fn parse_gemini_tool_calls(body: &serde_json::Value) -> Option<Vec<ToolCall>> {
+    let parts = body
+        .get("candidates")
+        .and_then(|c| c.as_array())
+        .and_then(|a| a.first())
+        .and_then(|c| c.get("content"))
+        .and_then(|c| c.get("parts"))
+        .and_then(|p| p.as_array())?;
+    let mut out = Vec::new();
+    for (idx, p) in parts.iter().enumerate() {
+        if let Some(fc) = p.get("functionCall") {
+            if let Some(name) = fc.get("name").and_then(|v| v.as_str()) {
+                let args = fc
+                    .get("args")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!({}));
+                out.push(ToolCall {
+                    id: format!("gemini_{idx}"),
+                    name: name.to_string(),
+                    arguments: args,
+                });
+            }
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+fn parse_anthropic_tool_calls(body: &serde_json::Value) -> Option<Vec<ToolCall>> {
+    let arr = body.get("content").and_then(|c| c.as_array())?;
+    let mut out = Vec::new();
+    for (idx, block) in arr.iter().enumerate() {
+        if block.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
+            if let Some(name) = block.get("name").and_then(|v| v.as_str()) {
+                let id = block
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .map(String::from)
+                    .unwrap_or_else(|| format!("anth_{idx}"));
+                let args = block
+                    .get("input")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!({}));
+                out.push(ToolCall {
+                    id,
+                    name: name.to_string(),
+                    arguments: args,
+                });
+            }
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// One chat turn with optional native tool calling across Ollama, OpenAI-compat,
+/// Google Gemini, and Anthropic. Returns `ChatTurnReply::ToolCalls` when the model
+/// requests tool invocations, or `ChatTurnReply::Text` for a final answer.
+pub async fn chat_turn_with_tools(
+    settings: &LlmSettings,
+    api_key_override: Option<String>,
+    messages: Vec<ChatMessage>,
+    tools: &[ToolSpec],
+) -> Result<ChatTurnReply, DeviceError> {
+    if settings.model.trim().is_empty() {
+        return Err(DeviceError::InvalidInput(
+            "No model selected - pick a model in Settings first".to_string(),
+        ));
+    }
+    if !settings.tools_enabled || tools.is_empty() {
+        let text = chat_with_settings(settings, api_key_override, messages).await?;
+        return Ok(ChatTurnReply::Text(text));
+    }
+    let resolved = resolve(
+        Some(settings.provider.id().to_string()),
+        Some(settings.effective_base()),
+        Some(settings.model.trim().to_string()),
+        api_key_override,
+    )?;
+    let http = http_client()?;
+
+    let resp = match resolved.kind {
+        Provider::Ollama => {
+            let root = resolved.base.trim_end_matches("/v1");
+            let mut body = ollama_chat_body(&resolved.model, &messages);
+            body["tools"] = openai_tools_json(tools);
+            with_timeout_secs(
+                "llm.chat_tools",
+                150,
+                http.post(format!("{root}/api/chat"))
+                    .header("Content-Type", "application/json")
+                    .json(&body)
+                    .send(),
+            )
+            .await?
+            .map_err(|e| classify_vendor_error(format!("llm.chat_tools: {e}")))?
+        }
+        Provider::Gemini => {
+            let key = resolved.api_key.clone().unwrap_or_default();
+            let mut body = gemini_body(&messages);
+            let decls: Vec<serde_json::Value> = tools
+                .iter()
+                .map(|t| {
+                    serde_json::json!({
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.parameters,
+                    })
+                })
+                .collect();
+            body["tools"] = serde_json::json!([{ "functionDeclarations": decls }]);
+            let url = format!(
+                "{}/v1beta/models/{}:generateContent",
+                resolved.base, resolved.model
+            );
+            with_timeout_secs(
+                "llm.chat_tools",
+                150,
+                http.post(url)
+                    .header("x-goog-api-key", key)
+                    .header("Content-Type", "application/json")
+                    .json(&body)
+                    .send(),
+            )
+            .await?
+            .map_err(|e| classify_vendor_error(format!("llm.chat_tools: {e}")))?
+        }
+        Provider::Anthropic => {
+            let key = resolved.api_key.clone().unwrap_or_default();
+            let mut body = anthropic_body(&resolved.model, &messages);
+            body["tools"] = serde_json::Value::Array(
+                tools
+                    .iter()
+                    .map(|t| {
+                        serde_json::json!({
+                            "name": t.name,
+                            "description": t.description,
+                            "input_schema": t.parameters,
+                        })
+                    })
+                    .collect(),
+            );
+            with_timeout_secs(
+                "llm.chat_tools",
+                150,
+                http.post(format!("{}/v1/messages", resolved.base))
+                    .header("x-api-key", key)
+                    .header("anthropic-version", "2023-06-01")
+                    .header("Content-Type", "application/json")
+                    .json(&body)
+                    .send(),
+            )
+            .await?
+            .map_err(|e| classify_vendor_error(format!("llm.chat_tools: {e}")))?
+        }
+        _ => {
+            let mut body = openai_body(&resolved.model, &messages);
+            body["tools"] = openai_tools_json(tools);
+            let mut req = http
+                .post(format!("{}/chat/completions", resolved.base))
+                .header("Content-Type", "application/json")
+                .json(&body);
+            if let Some(key) = resolved.api_key.clone() {
+                req = req.bearer_auth(key);
+            }
+            with_timeout_secs("llm.chat_tools", 150, req.send())
+                .await?
+                .map_err(|e| classify_vendor_error(format!("llm.chat_tools: {e}")))?
+        }
+    };
+
+    let status = resp.status();
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| DeviceError::Protocol(format!("llm.chat_tools body: {e}")))?;
+    if !status.is_success() {
+        return Err(DeviceError::Protocol(format!(
+            "llm.chat_tools HTTP {status}: {text}"
+        )));
+    }
+    let val: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| DeviceError::Protocol(format!("llm.chat_tools decode: {e}")))?;
+
+    match resolved.kind {
+        Provider::Ollama => {
+            if let Some(calls) = parse_ollama_tool_calls(&val) {
+                return Ok(ChatTurnReply::ToolCalls(calls));
+            }
+            ollama_chat_reply(&val).map(ChatTurnReply::Text)
+        }
+        Provider::Gemini => {
+            if let Some(calls) = parse_gemini_tool_calls(&val) {
+                return Ok(ChatTurnReply::ToolCalls(calls));
+            }
+            gemini_reply(&val).map(ChatTurnReply::Text)
+        }
+        Provider::Anthropic => {
+            if let Some(calls) = parse_anthropic_tool_calls(&val) {
+                return Ok(ChatTurnReply::ToolCalls(calls));
+            }
+            anthropic_reply(&val).map(ChatTurnReply::Text)
+        }
+        _ => {
+            if let Some(calls) = parse_openai_tool_calls(&val) {
+                return Ok(ChatTurnReply::ToolCalls(calls));
+            }
+            openai_reply(&val).map(ChatTurnReply::Text)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -864,5 +1192,41 @@ mod tests {
         let s = LlmSettings::default();
         let res = chat_with_settings(&s, None, vec![ChatMessage::user("hi")]).await;
         assert!(matches!(res, Err(DeviceError::InvalidInput(_))));
+    }
+
+    #[test]
+    fn tool_call_parsers_decode_all_four_provider_families() {
+        let ollama = serde_json::json!({
+            "message": {"tool_calls": [{"function": {"name": "vm_list", "arguments": {"limit": 5}}}]}
+        });
+        let oc = parse_ollama_tool_calls(&ollama).unwrap_or_default();
+        assert_eq!(oc.len(), 1);
+        assert_eq!(oc[0].name, "vm_list");
+        assert_eq!(oc[0].arguments["limit"], 5);
+
+        let openai = serde_json::json!({
+            "choices": [{"message": {"tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "vm_ip", "arguments": "{\"vm\":\"u\"}"}}
+            ]}}]
+        });
+        let oai = parse_openai_tool_calls(&openai).unwrap_or_default();
+        assert_eq!(oai.len(), 1);
+        assert_eq!(oai[0].id, "c1");
+        assert_eq!(oai[0].arguments["vm"], "u");
+
+        let gemini = serde_json::json!({
+            "candidates": [{"content": {"parts": [{"functionCall": {"name": "status", "args": {}}}]}}]
+        });
+        let gc = parse_gemini_tool_calls(&gemini).unwrap_or_default();
+        assert_eq!(gc.len(), 1);
+        assert_eq!(gc[0].name, "status");
+
+        let anth = serde_json::json!({
+            "content": [{"type": "tool_use", "id": "tu_1", "name": "vm_start", "input": {"vm": "u"}}]
+        });
+        let ac = parse_anthropic_tool_calls(&anth).unwrap_or_default();
+        assert_eq!(ac.len(), 1);
+        assert_eq!(ac[0].name, "vm_start");
+        assert_eq!(ac[0].arguments["vm"], "u");
     }
 }

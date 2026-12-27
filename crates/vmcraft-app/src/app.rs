@@ -1,11 +1,12 @@
 //! Tier-3 L3: workstation pages (VMs, snapshots, network, disks, shot, sandbox, commands bus).
 
 use craft_biz_ui::i18n::{t, AppLocale, ChromeKey, LocaleState};
-use craft_biz_ui::skins::{paint_backdrop, skin_toolbar_controls, SkinId, SkinState};
+use craft_biz_ui::skins::{paint_backdrop, skin_toolbar_controls, status_led, SkinId, SkinState};
 use eframe::egui::{self, RichText};
 use std::sync::{mpsc, Arc};
 use vmcraft_core::llm::{
-    chat_with_settings, discover_local_models, ChatMessage, DiscoveryReport, LlmSettings,
+    chat_with_settings, discover_local_models, ChatMessage, ChatTurnReply, DiscoveryReport,
+    LlmSettings,
 };
 use vmcraft_core::{dispatch, Command};
 
@@ -80,7 +81,12 @@ pub enum AppMessage {
     },
     LlmDiscovery(DiscoveryReport),
     LlmTestResult(Result<(String, u128), String>),
-    ChatReply(Result<String, String>),
+    ChatTurn(Result<ChatTurnReply, String>),
+    ChatToolResult {
+        name: String,
+        args: String,
+        value: serde_json::Value,
+    },
 }
 
 pub struct VmApp {
@@ -651,27 +657,9 @@ impl VmApp {
                         self.llm_status_note = format!("Connection failed: {e}");
                     }
                 },
-                AppMessage::ChatReply(res) => {
-                    self.chat.busy = false;
-                    match res {
-                        Ok(reply) => {
-                            if self.llm_settings.save_transcripts {
-                                crate::chat_ui::append_transcript("assistant", &reply);
-                            }
-                            self.chat.entries.push(crate::chat_ui::ChatEntry {
-                                role: "assistant".to_string(),
-                                content: reply,
-                                is_error: false,
-                            });
-                        }
-                        Err(e) => {
-                            self.chat.entries.push(crate::chat_ui::ChatEntry {
-                                role: "error".to_string(),
-                                content: e,
-                                is_error: true,
-                            });
-                        }
-                    }
+                AppMessage::ChatTurn(res) => self.handle_chat_turn(res),
+                AppMessage::ChatToolResult { name, args, value } => {
+                    self.handle_chat_tool_result(name, args, value);
                 }
             }
         }
@@ -697,8 +685,9 @@ impl VmApp {
 
             if self.pending_tasks > 0 {
                 ui.spinner();
-                ui.label(RichText::new(format!("Loading ({}…)", self.pending_tasks)).weak());
+                ui.label(RichText::new(format!("Loading ({}...)", self.pending_tasks)).weak());
             } else {
+                status_led(ui, ACCENT_EMERALD);
                 ui.label(RichText::new(&self.status).color(ACCENT_EMERALD));
             }
 

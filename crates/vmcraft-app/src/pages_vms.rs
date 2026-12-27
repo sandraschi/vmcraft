@@ -1,11 +1,12 @@
 //! Dashboard and Virtual Machines management pages extracted from `app.rs`.
 
+use craft_biz_ui::skins::{luminous_kpi_grid, skin_card, status_led, HeroKpi};
 use eframe::egui::{self, RichText};
 use vmcraft_core::Command;
 
 use crate::app::{Page, VmApp, VmFilterMode};
 use crate::parsers::VmItem;
-use crate::theme::{card_frame, render_kpi_card, render_provider_pill, render_state_pill, Palette};
+use crate::theme::{render_provider_pill, render_state_pill, Palette};
 
 impl VmApp {
     pub(crate) fn filtered_vms(&self) -> Vec<VmItem> {
@@ -70,61 +71,74 @@ impl VmApp {
             self.vm_name.clone()
         };
 
-        // KPI Summary Cards
-        ui.horizontal_wrapped(|ui| {
-            render_kpi_card(
-                ui,
-                pal,
-                "TOTAL VMS",
-                &total_vms.to_string(),
-                pal.accent,
-                &format!("{vbox_count} VirtualBox, {hv_count} Hyper-V"),
-            );
-            render_kpi_card(
-                ui,
-                pal,
-                "RUNNING NOW",
-                &running_vms.to_string(),
-                if running_vms > 0 {
-                    pal.ok_fg
+        let skin_pal = self.skin_state.palette();
+        // Luminous Skin-Aware Hero KPI Grid (auto-responsive 1..4 cols with vector LEDs & clickthrough)
+        let kpis = [
+            HeroKpi {
+                label: "TOTAL VMS",
+                value: total_vms.to_string(),
+                sub: format!("{vbox_count} VirtualBox, {hv_count} Hyper-V"),
+                accent: skin_pal.accent_a,
+                target_view: Some(1),
+                hint: "Open VMs page",
+            },
+            HeroKpi {
+                label: "RUNNING NOW",
+                value: running_vms.to_string(),
+                sub: if running_vms > 0 {
+                    "Active guest(s)".to_string()
                 } else {
-                    pal.text_muted
+                    "All guests powered off".to_string()
                 },
-                if running_vms > 0 {
-                    "Active guest(s)"
+                accent: if running_vms > 0 {
+                    skin_pal.accent_ok
                 } else {
-                    "All guests powered off"
+                    skin_pal.text_secondary
                 },
-            );
-            render_kpi_card(
-                ui,
-                pal,
-                "SELECTED TARGET",
-                &selected_label,
-                pal.text_primary,
-                "Click any VM row to switch",
-            );
-            card_frame(pal).show(ui, |ui| {
-                ui.set_min_width(170.0);
-                ui.label(RichText::new("QUICK JUMP").small().color(pal.text_muted));
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Snapshots").clicked() {
-                        self.page = Page::Snapshots;
-                    }
-                    if ui.button("Shot").clicked() {
-                        self.page = Page::Shot;
-                    }
-                    if ui.button("Sandbox").clicked() {
-                        self.page = Page::Sandbox;
-                    }
-                });
-            });
-        });
-        ui.add_space(6.0);
+                target_view: Some(1),
+                hint: "Manage running VMs",
+            },
+            HeroKpi {
+                label: "SELECTED TARGET",
+                value: selected_label,
+                sub: "Click any VM row to switch".to_string(),
+                accent: skin_pal.accent_b,
+                target_view: Some(2),
+                hint: "Open Snapshots for target VM",
+            },
+            HeroKpi {
+                label: "SAFETY GATE",
+                value: if self.mutate_confirm {
+                    "ARMED".to_string()
+                } else {
+                    "SAFE".to_string()
+                },
+                sub: if self.airgap_active {
+                    "Hard airgap active".to_string()
+                } else {
+                    "Read-only by default".to_string()
+                },
+                accent: if self.mutate_confirm || self.airgap_active {
+                    skin_pal.accent_warn
+                } else {
+                    skin_pal.accent_ok
+                },
+                target_view: Some(3),
+                hint: "Open Settings & LLM",
+            },
+        ];
+        if let Some(target) = luminous_kpi_grid(ui, &skin_pal, &kpis) {
+            match target {
+                1 => self.page = Page::Vms,
+                2 => self.page = Page::Snapshots,
+                3 => self.page = Page::Settings,
+                _ => {}
+            }
+        }
+        ui.add_space(8.0);
 
-        // Virtual Machines Card
-        card_frame(pal).show(ui, |ui| {
+        // Virtual Machines Card (skin-decorated)
+        skin_card(ui, &skin_pal, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Virtual Machines");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -147,9 +161,7 @@ impl VmApp {
                     ui.label("No virtual machines registered. Click 'Refresh' or create a VM in the 'VMs' tab.");
                 }
             } else if visible.is_empty() {
-                ui.label(
-                    RichText::new("No VMs match the current filter.").color(pal.text_muted),
-                );
+                ui.label(RichText::new("No VMs match the current filter.").color(pal.text_muted));
             } else {
                 let mut action_cmd: Option<(&'static str, Command)> = None;
                 let mut select_vm: Option<String> = None;
@@ -173,9 +185,7 @@ impl VmApp {
                                     let name_text = if is_sel {
                                         RichText::new(&vm.name).strong().color(pal.accent)
                                     } else {
-                                        RichText::new(&vm.name)
-                                            .strong()
-                                            .color(pal.text_primary)
+                                        RichText::new(&vm.name).strong().color(pal.text_primary)
                                     };
                                     if ui.selectable_label(is_sel, name_text).clicked() {
                                         select_vm = Some(vm.name.clone());
@@ -260,8 +270,8 @@ impl VmApp {
         });
 
         ui.add_space(6.0);
-        // Recent Activity Card (human-readable feed)
-        card_frame(pal).show(ui, |ui| {
+        // Recent Activity Card (human-readable feed with vector LEDs)
+        skin_card(ui, &skin_pal, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Recent Activity").strong());
                 if !self.activity_log.is_empty() && ui.button("Clear").clicked() {
@@ -279,7 +289,7 @@ impl VmApp {
                         for (msg, is_ok) in self.activity_log.iter().take(12) {
                             ui.horizontal(|ui| {
                                 let dot = if *is_ok { pal.ok_fg } else { pal.warn_fg };
-                                ui.label(RichText::new("*").color(dot));
+                                status_led(ui, dot);
                                 ui.label(msg);
                             });
                         }
@@ -387,9 +397,10 @@ impl VmApp {
         });
 
         ui.separator();
+        let skin_pal = self.skin_state.palette();
         if !self.vms.is_empty() {
             let mut vms_action: Option<(String, Option<(&'static str, Command)>)> = None;
-            card_frame(pal).show(ui, |ui| {
+            skin_card(ui, &skin_pal, |ui| {
                 ui.label(RichText::new(format!("Registered VMs ({})", self.vms.len())).strong());
                 ui.add_space(4.0);
                 egui::Grid::new("vms_page_table")
@@ -467,7 +478,7 @@ impl VmApp {
         }
 
         if !self.vm_info_fields.is_empty() {
-            card_frame(pal).show(ui, |ui| {
+            skin_card(ui, &skin_pal, |ui| {
                 ui.label(RichText::new("Selected VM Details").strong());
                 ui.add_space(4.0);
                 egui::Grid::new("vm_info_details_grid")
@@ -485,7 +496,7 @@ impl VmApp {
         }
 
         // Guest Shell & Clean-Room Linux Craft Test Card
-        card_frame(pal).show(ui, |ui| {
+        skin_card(ui, &skin_pal, |ui| {
             ui.label(RichText::new("Guest Runner & Clean-Room Linux Craft Test").strong());
             ui.add_space(4.0);
             ui.horizontal(|ui| {
