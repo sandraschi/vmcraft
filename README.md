@@ -11,7 +11,7 @@ Pure-Rust ArtCraft Virtual Machine workstation for local virtualization manageme
 >
 > **Sub-Guides**: [Workstation & Hypervisors](docs/01_workstation_and_hypervisors.md) · [ISOs, Snapshots & Storage](docs/02_isos_snapshots_and_storage.md) · [Detonate, Airgap & Sandbox](docs/03_detonate_airgap_and_sandbox.md) · [CLI & MCP](docs/04_cli_and_mcp.md)
 
-Status: **v0.2.0+ (pre-1.0, T2 test floor met; 84 workspace tests; clippy `-D warnings` green)** - L1 core + L2 CLI/MCP + L3 egui desktop app, multi-hypervisor VirtualBox 7+, Hyper-V (checkpoints + PowerShell Direct guest exec), and Firecracker KVM Micro-VMs (via WSL2), Linux/UEFI/Fido ISO Library & Fetcher, ArtCraft Command Bus, Clean-Room Detonation Pipeline & Airgap Isolation, `craft-biz-ui` 11-skin engine + 7-locale i18n, bundled agent skills (MCP resources + CLI), dedicated Settings page, and in-app Chat dock.
+Status: **v0.3.0 (pre-1.0, T2 test floor met; 85 workspace tests; clippy `-D warnings` green)** - L1 core + L2 CLI/MCP + L3 egui desktop app, multi-hypervisor VirtualBox 7+, Hyper-V (checkpoints + PowerShell Direct guest exec), and Firecracker KVM Micro-VMs (via WSL2), Linux/UEFI/Fido ISO Library & Fetcher, ArtCraft Command Bus, Clean-Room Detonation Pipeline & Airgap Isolation, `craft-biz-ui` 11-skin engine + 7-locale i18n, bundled agent skills (MCP resources + CLI), dedicated Settings page, and in-app Chat dock.
 
 - User Help Guide: [HELP.md](HELP.md)
 

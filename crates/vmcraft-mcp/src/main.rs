@@ -1202,7 +1202,7 @@ async fn run_mcp_stdio() -> Result<(), String> {
                             "tools": {},
                             "resources": {}
                         },
-                        "serverInfo": {"name": "vmcraft-mcp", "version": "0.2.0"}
+                        "serverInfo": {"name": "vmcraft-mcp", "version": env!("CARGO_PKG_VERSION")}
                     }
                 })
             }

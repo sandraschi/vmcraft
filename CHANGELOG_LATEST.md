@@ -1,10 +1,10 @@
-## 0.2.0 - 2026-12-04
+## 0.3.0 - 2026-12-27
 
-Feature & workstation polish release of `vmcraft` (L1 `vmcraft-core`, L2 `vmcraft-mcp` CLI + stdio MCP, L3 `vmcraft-app` egui desktop workstation).
+Major CLI/MCP parity, Hyper-V PowerShell Direct, Fleet UI Standards (`craft-biz-ui` skins + 7-locale i18n + Settings), Bundled Skills, and In-App Chat Dock release of `vmcraft`.
 
 ### Highlights
-- **Linux / UEFI / Fido ISO Library & Fetcher**: New `iso` engine (`vmcraft-core/src/iso.rs`), 5 CLI/MCP commands (`iso catalog|list|verify|fetch|attach`), SHA-256 verification, and a dedicated `ISOs` desktop tab (`iso_ui.rs`).
-- **Live VM State & Dashboard Polish**: `vm_list` queries `VBoxManage list runningvms` for live `RUNNING` / `STOPPED` pills; added 4 KPI summary cards, VM search + filter chips (`All`, `Running`, `VirtualBox`, `Hyper-V`), readable `Recent Activity` feed, and theme-aware Dark/Light `Palette` with zero light-on-light contrast issues.
-- **In-GUI Guest Runner & Clean-Room Linux Craft Test**: Run `guest_exec` commands and `pipeline_naked_install` tests directly from the `VMs` tab.
-- **Modular App Architecture & Help Center**: Extracted `theme.rs`, `parsers.rs`, `pages_infra.rs`, `pages_ops.rs`, `modals.rs`, `iso_ui.rs`, and `help_ui.rs` from `app.rs`; added crate sub-READMEs and PowerShell 5.1 `start.ps1` fix; updated MCP protocol version to `2026-07-28`.
-- **Verification**: 60 workspace tests passing (`9` app + `40` core + `11` mcp), `cargo clippy -- -D warnings` clean (zero warnings), `cargo fmt --check` clean, GitHub Actions CI green on Windows and Linux.
+- **Full CLI & MCP Parity (`vmcraft-mcp`)**: Added dedicated CLI subcommands (`vm clone|ip|portforward|configure`, `hyperv snapshot list|create|restore|delete`, `hyperv exec`, `skills list|show|export`) and named MCP tools (`vmcraft.vm_clone`, `vmcraft.vm_ip`, `vmcraft.vm_portforward`, `vmcraft.vm_configure`, `vmcraft.hyperv_snapshot_*`, `vmcraft.hyperv_guest_exec`, `vmcraft_skill_read`), plus MCP `protocolVersion` negotiation on `initialize`.
+- **Hyper-V Checkpoints & PowerShell Direct Guest Exec (`vmcraft-core`)**: Implemented Hyper-V checkpoint management and `hyperv_guest_exec` (`Invoke-Command -VMName`) with safe single-quote escaping, newline/NUL injection rejection, confirm gating, and unit tests.
+- **`craft-biz-ui` Skins, 7-Locale i18n & Dedicated Settings Page (`vmcraft-app`)**: Adopted `craft-biz-ui` (`v0.3.6`) with 11 studio palettes, 5 card decorations, 7 backdrops, Daylight toggle, 7 fleet locales (`en/de/fr/es/ja/ko/zh`), and a dedicated `Settings` page (`Ctrl+,`) featuring live local Ollama/LM Studio discovery, Gemini/OpenAI/OpenRouter/Groq/Anthropic/BYOK configuration, `Test Connection`, and an Agentic DE Coop (MCP) card.
+- **Bundled Agent Skills & In-App Chat Dock**: Embedded `skills/vmcraft-workflow/SKILL.md` served via MCP `resources/list` + `resources/read` (`skill://vmcraft-workflow/SKILL.md`), `vmcraft_skill_read`, CLI `skills list|show|export`, `Help -> Bundled Skills`, and the bounded right-dock Chat panel (`Window -> Chat`, `Ctrl+J`).
+- **Verification**: 85 workspace tests passing (`61 core + 15 mcp + 9 app`), `cargo clippy --workspace --all-targets --all-features -- -D warnings` clean, `cargo fmt --all --check` clean, `vmcraft-app --smoke` passing.

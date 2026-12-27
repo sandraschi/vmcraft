@@ -1,6 +1,7 @@
 # Changelog - vmcraft
 
-## [2026-12-15] Unreleased - Full CLI/MCP parity, Hyper-V Guest Exec, Skins/i18n/Settings, Bundled Skills & Chat Dock
+## [2026-12-27] v0.3.0 - Full CLI/MCP parity, Hyper-V Guest Exec, Skins/i18n/Settings, Bundled Skills & Chat Dock
+- **MCP Protocol Negotiation**: `initialize` now negotiates `protocolVersion` with the client instead of hardcoding `2026-07-28`; bumped `craft-biz-ui` to `v0.3.6`; scrubbed remaining em dashes across the repo.
 - **CLI & MCP Parity (`vmcraft-mcp`)**: Added dedicated CLI subcommands (`vm clone|ip|portforward|configure`, `hyperv snapshot list|create|restore|delete`, `hyperv exec`, `skills list|show|export`) and named MCP tools (`vmcraft.vm_clone`, `vmcraft.vm_ip`, `vmcraft.vm_portforward`, `vmcraft.vm_configure`, `vmcraft.hyperv_snapshot_list|create|restore|delete`, `vmcraft.hyperv_guest_exec`, `vmcraft_skill_read`).
 - **Hyper-V Guest Exec (`vmcraft-core`)**: Added PowerShell Direct execution (`hyperv_guest_exec` / `Invoke-Command -VMName`) with safe single-quote escaping, newline/NUL injection rejection, confirm gating, and unit tests.
 - **Skins, 7-Locale i18n & Dedicated Settings Page (`vmcraft-app`)**: Adopted `craft-biz-ui` (`v0.3.3`, `default-features = false`) for 11 studio palettes, 5 card decorations, 7 animated backdrops, Daylight toggle, and 7 fleet locales (`en/de/fr/es/ja/ko/zh`) persisted under `%LOCALAPPDATA%\vmcraft\`. Added full-window `Settings` page (`Ctrl+,`) with Appearance & Skins, Language, LLM live local discovery (Ollama `/api/tags` + `/api/ps`, LM Studio `/v1/models`), Gemini/OpenAI/OpenRouter/Groq/Anthropic/BYOK configuration, `Test Connection`, and an Agentic DE Coop (MCP) card.

@@ -4657,7 +4657,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vmcraft-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "craft-biz-ui",
@@ -4671,7 +4671,7 @@ dependencies = [
 
 [[package]]
 name = "vmcraft-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "reqwest",
@@ -4684,7 +4684,7 @@ dependencies = [
 
 [[package]]
 name = "vmcraft-mcp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "serde",
