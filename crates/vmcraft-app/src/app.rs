@@ -168,11 +168,22 @@ pub struct VmApp {
     last_applied_skin: Option<(SkinId, craft_biz_ui::skins::CardDecorStyle)>,
 }
 
+/// Applies the skin and pins egui to its light or dark side. Without the pin, Windows in
+/// light mode replaces the skin's colours with egui's own light ones on the first frame.
+fn apply_skin(skin: &SkinState, ctx: &egui::Context) {
+    ctx.set_theme(if skin.skin.is_light() {
+        egui::Theme::Light
+    } else {
+        egui::Theme::Dark
+    });
+    skin.apply_to_ctx(ctx);
+}
+
 impl VmApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         craft_biz_ui::theme::install_fonts(&cc.egui_ctx);
         let skin_state = SkinState::load("vmcraft");
-        skin_state.apply_to_ctx(&cc.egui_ctx);
+        apply_skin(&skin_state, &cc.egui_ctx);
         let locale_state = LocaleState::load("vmcraft");
         let llm_settings = LlmSettings::load("vmcraft");
         let last_applied_skin = Some((skin_state.skin, skin_state.decor));
@@ -450,7 +461,7 @@ impl eframe::App for VmApp {
 
         let current_skin_key = (self.skin_state.skin, self.skin_state.decor);
         if self.last_applied_skin != Some(current_skin_key) {
-            self.skin_state.apply_to_ctx(ui.ctx());
+            apply_skin(&self.skin_state, ui.ctx());
             self.last_applied_skin = Some(current_skin_key);
         }
         self.dark_mode = !self.skin_state.skin.is_light();
