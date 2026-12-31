@@ -1,6 +1,6 @@
 [package]
 name = "vmcraft-app"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "L3 egui desktop app calling vmcraft-core in-process"
 license = "MIT OR Apache-2.0"
@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 vmcraft-core = { path = "../vmcraft-core" }
-craft-biz-ui = { git = "https://github.com/sandraschi/craft-biz", tag = "v0.3.11", default-features = false }
+craft-biz-ui = { git = "https://github.com/sandraschi/craft-biz", tag = "v0.3.13", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }

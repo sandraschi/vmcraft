@@ -28,7 +28,7 @@ pub(crate) fn vboxmanage_candidates() -> Vec<String> {
 
 pub(crate) async fn run_capture(prog: &str, args: &[&str], secs: u64) -> Result<String, String> {
     let fut = async {
-        let mut cmd = tokio::process::Command::new(prog);
+        let mut cmd = crate::quiet::async_command(prog);
         cmd.args(args);
         cmd.kill_on_drop(true);
         let output = cmd
@@ -1003,7 +1003,7 @@ pub async fn sandbox_run(lang: &str, code: &str) -> Value {
             let mut last_err = String::from("no python interpreter found");
             let mut found = None;
             for cand in ["python", "py", "python3"] {
-                let mut cmd = tokio::process::Command::new(cand);
+                let mut cmd = crate::quiet::async_command(cand);
                 cmd.arg(&fstr);
                 cmd.kill_on_drop(true);
                 match cmd.output().await {
@@ -1021,7 +1021,7 @@ pub async fn sandbox_run(lang: &str, code: &str) -> Value {
                 None => return Err(last_err),
             }
         } else {
-            let mut cmd = tokio::process::Command::new(prog);
+            let mut cmd = crate::quiet::async_command(prog);
             for a in args {
                 cmd.arg(a);
             }

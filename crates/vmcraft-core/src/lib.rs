@@ -16,6 +16,7 @@ pub mod llm;
 pub mod parser;
 pub mod pipeline;
 pub mod qemu;
+mod quiet;
 pub mod skills;
 pub mod vm;
 

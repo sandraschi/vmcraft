@@ -5,7 +5,6 @@
 use serde_json::{json, Value};
 use std::process::Stdio;
 use tokio::io::AsyncWriteExt;
-use tokio::process::Command as TokioCommand;
 use tokio::time::{timeout, Duration};
 
 fn down(tool: &str, reason: &str) -> Value {
@@ -26,7 +25,7 @@ fn err(tool: &str, reason: &str) -> Value {
 
 /// Check if WSL2 is present, running, and has `/dev/kvm` available.
 pub async fn firecracker_probe() -> Value {
-    let mut cmd = TokioCommand::new("wsl.exe");
+    let mut cmd = crate::quiet::async_command("wsl.exe");
     cmd.args([
         "-e",
         "sh",
@@ -41,7 +40,7 @@ pub async fn firecracker_probe() -> Value {
             let has_kvm = stdout.contains("kvm_ok");
 
             // Check if firecracker binary is installed in WSL2
-            let mut fc_check = TokioCommand::new("wsl.exe");
+            let mut fc_check = crate::quiet::async_command("wsl.exe");
             fc_check.args(["-e", "sh", "-c", "which firecracker 2>/dev/null || echo ''"]);
             let fc_installed = match timeout(Duration::from_secs(5), fc_check.output()).await {
                 Ok(Ok(fc_out)) => {
@@ -72,7 +71,7 @@ pub async fn firecracker_probe() -> Value {
 
 /// List active Firecracker micro-VM sockets / processes running in WSL2.
 pub async fn firecracker_list() -> Value {
-    let mut cmd = TokioCommand::new("wsl.exe");
+    let mut cmd = crate::quiet::async_command("wsl.exe");
     cmd.args([
         "-e",
         "sh",
@@ -195,7 +194,7 @@ echo "$FC_PID"
         mem = p.mem_size_mib,
     );
 
-    let mut cmd = TokioCommand::new("wsl.exe");
+    let mut cmd = crate::quiet::async_command("wsl.exe");
     cmd.args(["-e", "sh"]);
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -244,7 +243,7 @@ pub async fn firecracker_kill(vm_id: &str, confirm: bool) -> Value {
         socket = socket_path
     );
 
-    let mut cmd = TokioCommand::new("wsl.exe");
+    let mut cmd = crate::quiet::async_command("wsl.exe");
     cmd.args(["-e", "sh", "-c", &script]);
 
     match timeout(Duration::from_secs(5), cmd.output()).await {
