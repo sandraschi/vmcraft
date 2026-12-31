@@ -1,6 +1,13 @@
 # Changelog - vmcraft
 
-## [2026-12-27] Unreleased (post-v0.3.0) - craft-biz-ui v0.3.11, Chat Tool Loop, Luminous UI Polish, Modularization & QEMU/KVM Provider
+## [0.4.0] - 2026-12-31
+
+- New: QEMU virtual machines: find, list, create disks, start and stop.
+- New: the chat can use the VM tools. It asks before anything that changes a machine.
+- Shared window library updated to craft-biz v0.3.13.
+- Fixed: The programs start on a Windows without the Visual C++ runtime. Before, they needed `VCRUNTIME140.dll` and did not start on a fresh Windows.
+- Fixed: No black console window beside the app.
+
 - **Upgrade & UI Polish (`926ecac`)**: Bumped `craft-biz-ui` to `v0.3.11`; replaced plain Dashboard KPI cards and static frames with `craft_biz_ui::skins::luminous_kpi_grid`, `skin_card` (DropShadow/NeonGlow/OrnateDoubleBorder/LcarsBracket), and vector `status_led` indicators across Dashboard, VMs, Settings, Chat, and status bar.
 - **Native Chat Tool-Calling Loop (`926ecac`)**: Added multi-provider tool calling (`chat_turn_with_tools` for Ollama, OpenAI-compat, Google Gemini, Anthropic; up to 6 rounds) with direct execution for 10 read-only tools, inline `Allow once` / `Deny` Confirm Cards for 6 mutating tools, collapsible tool result cards, and a `Tools: ON/OFF` toggle.
 - **Modularization (`41a9182`)**: Extracted `crates/vmcraft-mcp/src/mcp_server.rs`, `crates/vmcraft-core/src/catalog.rs`, `crates/vmcraft-core/src/parser.rs`, `crates/vmcraft-core/src/hyperv.rs`, and `crates/vmcraft-app/src/drain.rs`.
